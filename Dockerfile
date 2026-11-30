@@ -34,5 +34,4 @@ ENTRYPOINT ["/usr/bin/opensvc-ai-agentd"]
 LABEL \
     org.opencontainers.image.authors="OpenSVC SAS" \
     org.opencontainers.image.created="${BUILDTIME}" \
-    org.opencontainers.image.licenses="Apache-2.0" \
     org.opencontainers.image.url="https://github.com/opensvc/ai-agent"

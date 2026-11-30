@@ -3,10 +3,6 @@
   "info": {
     "title": "OpenSVC AI agent API",
     "version": "0.1.0",
-    "license": {
-      "name": "Apache-2.0",
-      "identifier": "Apache-2.0"
-    },
     "description": "Conversations with the OpenSVC AI agent. Each backend is served under `/v1/{backend}`: `om3` for the OpenSVC daemons of a cluster, `oc3` for the OpenSVC collector, when the agent is configured with its MCP. A conversation belongs to the backend it was created on and to the identity of its creator. Every backend route authenticates the bearer token before any other work; the agent treats the token as opaque and verifies it through the MCP of the backend."
   },
   "servers": [
