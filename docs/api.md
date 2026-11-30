@@ -679,17 +679,17 @@ it again on each new version of the client.
 When the MCP of a backend declares the resource capability, the agent lists
 its resources at the start of each turn, and offers the model a tool of its
 own, `read_resource`, in every request of the turn: it reads one text
-resource of the MCP, such as `oc3://docs/form-definition`, the reference of
-the YAML of an oc3 form. Its description lists the text resources, at most
-10, each with its description cut to 240 bytes, and its `uri` input takes
-one of them only; a read gives the text, cut to 64 KiB, and a refused read
-is a tool error for the model, not a failed turn. The name is the agent's:
-an MCP tool named `read_resource` fails the turn, as one named
-`search_tools` does. A listing that fails leaves the turn without the tool,
-and a call of it, such as one waiting behind a confirmed call when the
-turn resumes, is answered with a tool error. The listing is one more MCP
-request per turn, resumptions included: the session is opened per turn,
-and nothing caches it.
+resource of the MCP, such as `oc3://resources/internal-conventions`, a text
+an AIManager of the collector published. Its description lists the text
+resources, at most 10, each with its description cut to 240 bytes, and its
+`uri` input takes one of them only; a read gives the text, cut to 64 KiB,
+and a refused read is a tool error for the model, not a failed turn. The
+name is the agent's: an MCP tool named `read_resource` fails the turn, as
+one named `search_tools` does. A listing that fails leaves the turn without
+the tool, and a call of it, such as one waiting behind a confirmed call when
+the turn resumes, is answered with a tool error. The listing is one more MCP
+request per turn, resumptions included: the session is opened per turn, and
+nothing caches it.
 
 ## Documentation
 
