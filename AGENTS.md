@@ -15,8 +15,7 @@ to the agent and model.
 The canonical Go module is `github.com/opensvc/ai-agent`, including when
 working in a fork. The binary remains `opensvc-ai-agentd`. Use the Go standard
 library, the MCP Go SDK, and SQLite through `database/sql` and
-`modernc.org/sqlite`. The project is licensed under Apache-2.0; preserve
-attribution notices.
+`modernc.org/sqlite`.
 
 ## Before editing
 
