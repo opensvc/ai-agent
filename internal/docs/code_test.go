@@ -1,6 +1,7 @@
 package docs
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -125,5 +126,192 @@ func TestCutLinesKeepsALineLongerThanTheBoundWhole(t *testing.T) {
 	}
 	if joined.String() != text || long != 1 || len(parts) < 3 {
 		t.Errorf("%d parts, %d long, whole text %v", len(parts), long, joined.String() == text)
+	}
+}
+
+// referenceFile is a file of package dir of about 5.7 KiB, one parent, whose
+// first function waits daemonenv.ReadyDuration: a short declaration matching
+// a search of that name better than the long group declaring it.
+func referenceFile(dir string) File {
+	var b strings.Builder
+	b.WriteString("package " + dir + "\n\n// arbitratorCheckDuration bounds the wait of the arbitrators, a third of\n// daemonenv.ReadyDuration.\nvar arbitratorCheckDuration = daemonenv.ReadyDuration / 3\n\n")
+	for i := 0; b.Len() < 5700; i++ {
+		b.WriteString("// step" + strconv.Itoa(i) + " does a step.\nfunc step" + strconv.Itoa(i) + "() {\n\t_ = \"" + strings.Repeat("q", 80) + "\"\n}\n\n")
+	}
+	return File{Path: "daemon/" + dir + "/wait.go", Text: b.String()}
+}
+
+// envFile is a file of about 5.5 KiB, one parent, declaring ReadyDuration in a
+// long group of constants.
+func envFile() File {
+	var b strings.Builder
+	b.WriteString("package daemonenv\n\nconst (\n")
+	for i := 0; i < 4; i++ {
+		b.WriteString("\t// Timeout" + strconv.Itoa(i) + " is a timeout of a part of the daemon, waited on a peer.\n\tTimeout" + strconv.Itoa(i) + " = time.Second\n")
+	}
+	b.WriteString("\t// ReadyDuration is the time an instance takes to be ready.\n\tReadyDuration = 5 * time.Second\n)\n\n")
+	for i := 0; b.Len() < 5600; i++ {
+		b.WriteString("// Path" + strconv.Itoa(i) + " is a path of the daemon.\nfunc Path" + strconv.Itoa(i) + "() string {\n\treturn \"" + strings.Repeat("p", 80) + "\"\n}\n\n")
+	}
+	return File{Path: "daemon/daemonenv/main.go", Text: b.String()}
+}
+
+// TestCodeSearchGivesADeclarationAloneWhenItsParentDoesNotFit gives, in place
+// of a parent past the bound of a search, the declaration matched alone: two
+// long files using a name do not hide its definition.
+func TestCodeSearchGivesADeclarationAloneWhenItsParentDoesNotFit(t *testing.T) {
+	files := []File{referenceFile("nmon"), referenceFile("imon"), envFile()}
+	if len(files[0].Text)+len(files[1].Text)+len(files[2].Text) <= maxResultBytes {
+		t.Fatal("the three files fit in a search")
+	}
+	x := codeIndex(t, files...)
+	found, err := x.Search("ReadyDuration daemonenv", 3)
+	if err != nil || len(found) != 3 {
+		t.Fatalf("found %+v, %v", found, err)
+	}
+	size := 0
+	for _, r := range found {
+		size += len(r.Text)
+	}
+	env := found[2]
+	if found[0].Path == env.Path || env.Path != "daemon/daemonenv/main.go" || env.Used || env.Start != 3 || env.End != 14 ||
+		!strings.HasPrefix(env.Text, "const (") || !strings.Contains(env.Text, "ReadyDuration = 5 * time.Second") || size > maxResultBytes {
+		t.Errorf("results %s, %s, %s:%d-%d used %v, %d bytes: %q", found[0].Path, found[1].Path, env.Path, env.Start, env.End, env.Used, size, env.Text)
+	}
+}
+
+// quorumFile is a file of package dir of about 5.9 KiB, one parent, whose
+// first function matches every word of a search of the split quorum.
+func quorumFile(dir string) File {
+	var b strings.Builder
+	b.WriteString("package " + dir + "\n\n// splitQuorum waits the quorum of the arbitrators on a split.\nfunc splitQuorum() {}\n\n")
+	for i := 0; b.Len() < 5900; i++ {
+		b.WriteString("// step" + strconv.Itoa(i) + " does a step.\nfunc step" + strconv.Itoa(i) + "() {\n\t_ = \"" + strings.Repeat("q", 80) + "\"\n}\n\n")
+	}
+	return File{Path: "daemon/" + dir + "/quorum.go", Text: b.String()}
+}
+
+// splitFile is a file of about 5.9 KiB, one parent: a function of 4.6 KiB
+// matching the words of the split quorum, then two short declarations
+// matching fewer of them.
+func splitFile() File {
+	var b strings.Builder
+	b.WriteString("package nmon\n\n// waitArbitrators waits the arbitrators on a split, the quorum of the\n// arbitrators, the arbitrators of the split and the quorum.\nfunc waitArbitrators() {\n")
+	for b.Len() < 4700 {
+		b.WriteString("\t_ = \"" + strings.Repeat("w", 60) + "\"\n")
+	}
+	b.WriteString("}\n\n// splitDelay is the delay of a split of the arbitrators.\nconst splitDelay = 5 * time.Second\n\n// quorumMin is the quorum of the arbitrators.\nvar quorumMin = 2\n\n")
+	for i := 0; b.Len() < 5900; i++ {
+		b.WriteString("// Path" + strconv.Itoa(i) + " is a path of the daemon.\nfunc Path" + strconv.Itoa(i) + "() string {\n\treturn \"" + strings.Repeat("p", 60) + "\"\n}\n\n")
+	}
+	return File{Path: "daemon/nmon/split.go", Text: b.String()}
+}
+
+// TestCodeSearchGivesEachDeclarationAloneThatFits gives, in place of a parent
+// past the bound, each of its declarations found that fits alone: one too
+// long is left out, the shorter ones after it given.
+func TestCodeSearchGivesEachDeclarationAloneThatFits(t *testing.T) {
+	x := codeIndex(t, quorumFile("a"), quorumFile("b"), splitFile())
+	found, err := x.Search("split quorum arbitrators", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var alone []string
+	size := 0
+	for _, r := range found {
+		size += len(r.Text)
+		if r.Path == "daemon/nmon/split.go" {
+			if r.Used || strings.Contains(r.Text, "func waitArbitrators") || strings.Contains(r.Text, "func Path") {
+				t.Errorf("a declaration of %d bytes: %.60q", len(r.Text), r.Text)
+			}
+			alone = append(alone, strings.SplitN(r.Text, "\n", 2)[1])
+		}
+	}
+	if len(alone) != 2 || !strings.HasPrefix(alone[0], "const splitDelay") && !strings.HasPrefix(alone[1], "const splitDelay") || size > maxResultBytes {
+		t.Errorf("declarations alone %q, %d bytes", alone, size)
+	}
+}
+
+// TestCodeSearchGivesTheValuesTheResultsUse follows the results with the
+// short constants and variables they use, with the comment ending their line:
+// a name alone of their package, one written package.Name of a package of
+// that name, never one they hold.
+func TestCodeSearchGivesTheValuesTheResultsUse(t *testing.T) {
+	x := codeIndex(t,
+		File{Path: "daemon/hb/main.go", Text: "package hb\n\n// retryFailedHb starts again the heartbeats whose start failed, every\n// retryFailedInterval.\nfunc (t *T) retryFailedHb() {\n\t_ = daemonenv.ReadyDuration\n}\n"},
+		File{Path: "daemon/hb/janitor.go", Text: "package hb\n\n// retryFailedInterval is the period of the janitor.\nconst retryFailedInterval = 30 * time.Second // also the first wait\n\nvar unused = 1\n"},
+		File{Path: "daemon/nmon/janitor.go", Text: "package nmon\n\nconst retryFailedInterval = time.Minute\n"},
+		File{Path: "daemon/daemonenv/main.go", Text: "package daemonenv\n\nconst (\n\tHTTPPort = 1215\n\t// ReadyDuration is the time an instance takes to be ready.\n\tReadyDuration = 5 * time.Second\n)\n"},
+		File{Path: "daemon/other/main.go", Text: "package other\n\nvar ReadyDuration = time.Hour\n"},
+	)
+	found, err := x.Search("heartbeats whose start failed", 1)
+	if err != nil || len(found) != 3 || found[0].Path != "daemon/hb/main.go" || found[0].Used {
+		t.Fatalf("found %+v, %v", found, err)
+	}
+	retry, ready := found[1], found[2]
+	if !ready.Used || ready.Path != "daemon/daemonenv/main.go" || ready.Start != 5 || ready.End != 6 || ready.Text != "// ReadyDuration is the time an instance takes to be ready.\n\tReadyDuration = 5 * time.Second" {
+		t.Errorf("ReadyDuration %+v", ready)
+	}
+	if !retry.Used || retry.Path != "daemon/hb/janitor.go" || retry.Start != 3 || retry.End != 4 || !strings.HasSuffix(retry.Text, "const retryFailedInterval = 30 * time.Second // also the first wait") {
+		t.Errorf("retryFailedInterval %+v", retry)
+	}
+	// A value the results hold is not given again.
+	found, err = x.Search("retry failed interval janitor period heartbeats", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range found {
+		if r.Used && r.Path == "daemon/hb/janitor.go" {
+			t.Errorf("a value given twice: %+v", found)
+		}
+	}
+}
+
+// TestCodeSearchBoundsTheValuesItGives gives at most maxUsed values, each of
+// at most maxUsedBytes, the long value used first left out, and
+// maxUsedTotalBytes in all.
+func TestCodeSearchBoundsTheValuesItGives(t *testing.T) {
+	var uses, values strings.Builder
+	uses.WriteString("package many\n\n// useAll uses every value.\nfunc useAll() {\n\t_ = valueLong\n")
+	values.WriteString("package many\n\n")
+	for i := 0; i < 2*maxUsed; i++ {
+		n := "value" + strconv.Itoa(i)
+		uses.WriteString("\t_ = " + n + "\n")
+		values.WriteString("const " + n + " = " + strconv.Itoa(i) + "\n")
+	}
+	values.WriteString("const valueLong = \"" + strings.Repeat("l", maxUsedBytes) + "\"\n")
+	uses.WriteString("}\n")
+	x := codeIndex(t, File{Path: "many/use.go", Text: uses.String()}, File{Path: "many/values.go", Text: values.String()})
+	found, err := x.Search("use every value", 1)
+	if err != nil || len(found) != 1+maxUsed || found[0].Path != "many/use.go" {
+		t.Fatalf("%d results, %v", len(found), err)
+	}
+	for i, r := range found[1:] {
+		if want := "const value" + strconv.Itoa(i) + " = "; !r.Used || !strings.HasPrefix(r.Text, want) {
+			t.Errorf("value %d: %+v", i, r)
+		}
+	}
+	// Values of 300 bytes: at most maxUsedTotalBytes of them.
+	uses.Reset()
+	values.Reset()
+	uses.WriteString("package mid\n\n// useAll uses every value.\nfunc useAll() {\n")
+	values.WriteString("package mid\n\n")
+	for i := 0; i < maxUsed; i++ {
+		n := "value" + strconv.Itoa(i)
+		uses.WriteString("\t_ = " + n + "\n")
+		values.WriteString("const " + n + " = \"" + strings.Repeat("m", 300) + "\"\n")
+	}
+	uses.WriteString("}\n")
+	x = codeIndex(t, File{Path: "mid/use.go", Text: uses.String()}, File{Path: "mid/values.go", Text: values.String()})
+	found, err = x.Search("use every value", 1)
+	if err != nil || len(found) < 2 {
+		t.Fatalf("found %+v, %v", found, err)
+	}
+	size := 0
+	for _, r := range found[1:] {
+		size += len(r.Text)
+	}
+	if len(found) != 1+maxUsedTotalBytes/len(found[1].Text) || size > maxUsedTotalBytes {
+		t.Errorf("%d results of %d bytes, %v", len(found), size, err)
 	}
 }

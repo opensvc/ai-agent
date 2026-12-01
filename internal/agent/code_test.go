@@ -86,6 +86,38 @@ func TestSearchCodeGivesTheDeclarationsWithTheirFileAndLines(t *testing.T) {
 	}
 }
 
+// TestSearchCodeMarksTheValuesTheCodeUses gives a constant the code found
+// uses after it, its heading saying so, and gives it again whole when the
+// turn searches again.
+func TestSearchCodeMarksTheValuesTheCodeUses(t *testing.T) {
+	index, err := docs.NewCode([]docs.File{
+		{Path: "daemon/hb/main.go", Text: "package hb\n\n// retryFailedHb starts again the heartbeats whose start failed.\nfunc retryFailedHb() {\n\t_ = retryFailedInterval\n}\n"},
+		{Path: "daemon/hb/janitor.go", Text: "package hb\n\nconst retryFailedInterval = 30 * time.Second\n"},
+	}, "the code of 451250d44")
+	if err != nil {
+		t.Fatal(err)
+	}
+	given := givenSections{}
+	search := func() (llm.ToolResult, string) {
+		result, err := searchCode(context.Background(), Codes{Shelf: &codeShelfOf{index: index}}, nil, llm.ToolCall{ID: "1", Name: SearchCodeToolName, Arguments: json.RawMessage(`{"query":"heartbeats whose start failed","limit":1}`)}, given)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result, toolText(t, result)
+	}
+	const value = "File: daemon/hb/janitor.go:3-3, used above\n\n```go\nconst retryFailedInterval = 30 * time.Second\n```"
+	result, got := search()
+	if result.IsError || !strings.Contains(got, "File: daemon/hb/main.go:3-6\n\n```go\n") || !strings.Contains(got, value) {
+		t.Errorf("result = %v %q", result.IsError, got)
+	}
+	// Searched again in the turn: the file is noted, the value given whole,
+	// its few lines costing no more than the note.
+	result, got = search()
+	if result.IsError || !strings.Contains(got, "File: daemon/hb/main.go:3-6\n\n"+alreadyGiven) || !strings.Contains(got, value) {
+		t.Errorf("again = %v %q", result.IsError, got)
+	}
+}
+
 func TestCodeToolSearchesTheLatestCodeUnlessTheUserNamesAVersion(t *testing.T) {
 	var schema struct {
 		Properties map[string]struct {

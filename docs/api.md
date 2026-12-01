@@ -790,8 +790,18 @@ tests are left out. Each declaration is indexed with its doc comment, the
 words of its identifiers searched, and a search gives, as `search_docs`
 does, the file of the declarations found when it is short, else the run of
 its declarations, up to 6 KiB, holding them, with its path and lines, 16 KiB
-in all; a run the turn already returned in full is given again as its path,
-lines and a note, as for `search_docs`. A search takes English keywords or Go identifiers, an optional
+in all, a run that does not fit giving in its place each of its
+declarations found that fits alone. After them come the constants and
+variables of the top of a package that they name and do not hold, a name
+read as their text writes it, in a comment or a string too, without
+resolving its scope: a name alone of their directory, one written
+package.Name of a directory of that base name. Each is one spec of a group
+with its doc comment, or a declaration of one spec whole, with the comment
+ending its line, of at most 512 bytes; they come in the order they are
+named, at most 12 and 2 KiB beyond the 16 KiB, each under a heading marked
+used above. A file, a run or a declaration the turn already returned in
+full is given again as its path, lines and a note, as for `search_docs`; a
+value used is given again whole. A search takes English keywords or Go identifiers, an optional
 `limit` and an optional `version`. The code of a version is read the first
 time a search asks for it, a failed read asked again 10 minutes later;
 three versions are kept or being read, the latest code always among them,
