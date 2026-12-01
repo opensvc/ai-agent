@@ -88,7 +88,8 @@ func (c Codes) Code(ctx context.Context, session MCPSession, version string) (*d
 
 // maxCodeSearchesPerAsk bounds the code searches of a question: a broad one
 // searched up to 9 times, each search adding up to 16 KiB of code to the
-// context, past which the model answers with the code it read.
+// context and 2 KiB of the values it uses, past which the model answers with
+// the code it read.
 const maxCodeSearchesPerAsk = 6
 
 // codeSearchesSpent answers a search past maxCodeSearchesPerAsk.
@@ -102,7 +103,7 @@ const docsThenCode = "When these sections do not say how the daemon behaves, suc
 // codeReading closes the declarations of a code search: the code tells what
 // the daemon does, not what the user should do.
 const codeReading = "This is the source code of the daemon at the version named above: it tells what the daemon does and why, not what the user should do, and a constant or a comment holds at this version only, a cluster running another version possibly behaving otherwise. " +
-	"A name this code uses from another package, written package.Name, is found by searching that name with its package, package.Name alone. " +
+	"The short constants and variables this code uses follow it, marked used above; another name it uses from another package, written package.Name, is found by searching that name with its package, package.Name alone. " +
 	"For how to use or configure OpenSVC, answer from the documentation."
 
 // codeTool is the definition of search_code.
@@ -172,7 +173,12 @@ func searchCode(ctx context.Context, source CodeSource, session MCPSession, call
 			text.WriteString(sectionSeparator)
 		}
 		heading := fmt.Sprintf("File: %s:%d-%d", result.Path, result.Start, result.End)
-		if code := strings.TrimRight(result.Text, "\n"); given.give(sourceLine, heading, code) {
+		if result.Used {
+			heading += ", used above"
+		}
+		// A value used is given again rather than noted: the note would cost
+		// as much as its few lines.
+		if code := strings.TrimRight(result.Text, "\n"); result.Used || given.give(sourceLine, heading, code) {
 			fmt.Fprintf(&text, "%s\n\n```go\n%s\n```", heading, code)
 		} else {
 			fmt.Fprintf(&text, "%s\n\n%s", heading, alreadyGiven)
