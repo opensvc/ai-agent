@@ -268,6 +268,18 @@ func TestAskRefusesTheCallsPastTheBoundOfTheQuestion(t *testing.T) {
 			if !request.NoToolCall {
 				t.Fatal("the request after the last call of the question still takes calls")
 			}
+			// The last result it reads tells the model no tool runs anymore.
+			last := request.Messages[len(request.Messages)-1]
+			if notes := strings.Count(string(last.ToolResults[len(last.ToolResults)-1].Content), "No tool can run anymore"); notes != 1 {
+				t.Fatalf("the last result holds the note of the last call %d times, want once", notes)
+			}
+			for _, message := range request.Messages[:len(request.Messages)-1] {
+				for _, result := range message.ToolResults {
+					if strings.Contains(string(result.Content), "No tool can run anymore") {
+						t.Fatal("an earlier result holds the note of the last call")
+					}
+				}
+			}
 			return emitEvents(emit,
 				llm.Event{Type: llm.EventTextDelta, TextDelta: "Here is what I read."},
 				llm.Event{Type: llm.EventCompleted, FinishReason: llm.FinishReasonCompleted},
@@ -276,13 +288,22 @@ func TestAskRefusesTheCallsPastTheBoundOfTheQuestion(t *testing.T) {
 	}}
 	agent := newTestAgent(t, model, session, 8)
 	var refused []RefusedCalls
-	if _, err := agent.RunTurn(t.Context(), nil, "health", func(event Event) error {
+	result, err := agent.RunTurn(t.Context(), nil, "health", func(event Event) error {
 		if event.Type == EventToolCallsRefused {
 			refused = append(refused, *event.Refused)
 		}
 		return nil
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("RunTurn() error = %v", err)
+	}
+	// The note is of the request alone: the history the turn keeps has none.
+	for _, message := range result.Messages {
+		for _, toolResult := range message.ToolResults {
+			if strings.Contains(string(toolResult.Content), "No tool can run anymore") {
+				t.Fatal("the history keeps the note of the last call")
+			}
+		}
 	}
 	if len(refused) != 1 || refused[0] != (RefusedCalls{Bound: "question", Asked: 6, Ran: 12}) {
 		t.Fatalf("refused events = %#v", refused)

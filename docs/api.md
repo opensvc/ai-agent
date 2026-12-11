@@ -167,7 +167,12 @@ Only one turn runs at a time in a conversation.
 - **Last iteration.** The last model request of a turn, the
   `OPENSVC_AI_AGENT_MAX_ITERATIONS`th, declares the tools but takes no call of
   them (`tool_choice` none): the model answers with what the turn read,
-  rather than the turn failing. On dev5, a form submitted
+  rather than the turn failing. So does the request after the 16th call of
+  a question. The last tool result of that request ends with a note saying
+  that no tool can run anymore, for a model whose prompt lists the tools
+  whatever `tool_choice` says, such as an open-weight model, and would
+  write a call as its answer; the history the turn keeps holds no note. On
+  dev5, a form submitted
   then its request approved took 7 iterations of 8, and failed for want of
   the eighth before this.
 - **Idle stream.** Each write of the stream must end within 15 s, or the
