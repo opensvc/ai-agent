@@ -5,9 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -154,6 +157,26 @@ func TestAuditRecordsStableAgentFailureCodeWithoutRawError(t *testing.T) {
 	}
 	if strings.Contains(output.String(), errorMarker) {
 		t.Fatalf("audit log exposes raw agent error: %s", output.String())
+	}
+}
+
+func TestServerLogGivesTheCauseOfAnAgentFailure(t *testing.T) {
+	const errorMarker = "maximum context length"
+	var audit, server bytes.Buffer
+	log.SetOutput(&server)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	handler := newAuditTestHandler(t, &audit, turnFunc(func(context.Context, string, agent.EmitFunc) error {
+		return fmt.Errorf("run LLM iteration 3: %w", errors.New(errorMarker))
+	}), allowTestTokenVerifier())
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, newAuthenticatedRunRequest(runBody("health")))
+
+	line := server.String()
+	if !strings.Contains(line, "the agent failed, request "+response.Header().Get(requestIDHeader)) || !strings.Contains(line, "run LLM iteration 3: "+errorMarker) {
+		t.Fatalf("server log = %q, want the request and the cause of the failure", line)
+	}
+	if strings.Contains(audit.String(), errorMarker) {
+		t.Fatalf("audit log exposes the cause: %s", audit.String())
 	}
 }
 

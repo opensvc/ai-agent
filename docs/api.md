@@ -329,7 +329,7 @@ in milliseconds:
 | tool result | `TOOL_CALL_RESULT` with the JSON result, `{"content", "structuredContent", "isError"}`, `isError` `true` for a refusal of the MCP tool, or of a tool of the agent itself such as a `load_skill` refused, and `false` otherwise, or a note of its size beyond 64 KiB; see [Tool results](#tool-results) for what the model reads of it |
 | completion | `RUN_FINISHED`, `outcome` `{"type":"success"}`, `result` `{"turnId": …}` for the feedback |
 | confirmation | the call as a tool call, then `RUN_FINISHED`, `outcome` `interrupt` |
-| failure | `RUN_ERROR` with a `code`, `request_timeout`, `tool_name_conflict`, `skill_unavailable` (see [Asked skills](#asked-skills)), `conversation_quota` or `conversation_limit` (the turn could not be stored, see Quotas) or `agent_failed`, and a `message` for the developer |
+| failure | `RUN_ERROR` with a `code`, `request_timeout`, `tool_name_conflict`, `skill_unavailable` (see [Asked skills](#asked-skills)), `conversation_quota` or `conversation_limit` (the turn could not be stored, see Quotas) or `agent_failed`, whose cause the server log gives with the request ID, and a `message` for the developer |
 
 `RUN_FINISHED` and `RUN_ERROR` carry `usage`, one `TokenUsage`
 `{inputTokens, outputTokens, totalTokens}` summing the model calls of the

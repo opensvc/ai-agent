@@ -312,6 +312,11 @@ func streamRun(response http.ResponseWriter, request *http.Request, audit auditL
 		terminalAttributes = append(terminalAttributes, slog.String("code", failureCode))
 		audit.event(request.Context(), prefix+"_failed", appendAttributes(baseAttributes, terminalAttributes...)...)
 	}
+	// The cause of a failure of the agent in the server log, such as the
+	// error of the provider or a bound passed; the audit keeps the code only.
+	if failureCode == "agent_failed" || failureCode == "agent_cleanup_failed" {
+		log.Printf("the agent failed, request %s: %v", requestid.FromContext(request.Context()), err)
+	}
 	if err != nil && !completed && !writeFailed && request.Context().Err() == nil {
 		code := "agent_failed"
 		message := "the agent could not complete the request"
