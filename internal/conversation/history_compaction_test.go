@@ -51,7 +51,14 @@ func turnWith(prompt string, results ...llm.ToolResult) []llm.Message {
 	}
 }
 
+// followed appends to history a turn without tool results: the results
+// before it are no longer those of the last turn, which stay whole.
+func followed(history []llm.Message) []llm.Message {
+	return append(history, llm.Message{Role: llm.RoleUser, Text: "next"}, llm.Message{Role: llm.RoleAssistant, Text: "answer"})
+}
+
 type decodedMarker struct {
+	Note             string     `json:"note"`
 	Policy           string     `json:"policy"`
 	Partial          bool       `json:"partial"`
 	OriginalBytes    int        `json:"original_bytes"`
@@ -89,7 +96,7 @@ func TestCompactHistoryKeepsSmallErrorAndUnsupportedResults(t *testing.T) {
 
 func TestCompactHistoryCompactsAStructuredResult(t *testing.T) {
 	original := structuredResult(t, disks(24), true)
-	history := turnWith("q", llm.ToolResult{CallID: "call-1", Content: original})
+	history := followed(turnWith("q", llm.ToolResult{CallID: "call-1", Content: original}))
 	before, _ := json.Marshal(history)
 	compacted, stats, _ := compactHistory(history, HistoryCompaction{})
 	if after, _ := json.Marshal(history); !bytes.Equal(before, after) {
@@ -103,7 +110,7 @@ func TestCompactHistoryCompactsAStructuredResult(t *testing.T) {
 		t.Fatalf("compacted result holds %d bytes", len(result.Content))
 	}
 	structured, marker := decodeCompacted(t, result.Content)
-	if marker.Policy != "v3" || !marker.Partial || marker.OriginalBytes != len(original) {
+	if marker.Policy != "v4" || marker.Note != compactionNote || !marker.Partial || marker.OriginalBytes != len(original) {
 		t.Fatalf("marker = %+v", marker)
 	}
 	// The scalars, the count as the tool returned it, and the nested
@@ -141,7 +148,7 @@ func TestCompactHistoryCompactsAStructuredResult(t *testing.T) {
 func TestCompactHistoryOmitsLongStringsWhole(t *testing.T) {
 	long := strings.Repeat("x", 300)
 	structured := `{"id":"node-1","description":"` + long + `","items":[` + strings.TrimSuffix(strings.Repeat(`{"n":"`+strings.Repeat("y", 100)+`"},`, 40), ",") + `]}`
-	compacted, _, _ := compactHistory(turnWith("q", llm.ToolResult{CallID: "c", Content: structuredResult(t, structured, false)}), HistoryCompaction{})
+	compacted, _, _ := compactHistory(followed(turnWith("q", llm.ToolResult{CallID: "c", Content: structuredResult(t, structured, false)})), HistoryCompaction{})
 	value, marker := decodeCompacted(t, compacted[2].ToolResults[0].Content)
 	if _, ok := value["description"]; ok || value["id"] != "node-1" {
 		t.Fatalf("value = %v", value)
@@ -163,7 +170,7 @@ func TestCompactHistoryBoundsTheOmissions(t *testing.T) {
 	for i := range 8 {
 		fields = append(fields, fmt.Sprintf(`"g%d":{"a":%s,"b":%s,"c":%s}`, i, list, list, list))
 	}
-	compacted, _, _ := compactHistory(turnWith("q", llm.ToolResult{CallID: "c", Content: structuredResult(t, "{"+strings.Join(fields, ",")+"}", false)}), HistoryCompaction{})
+	compacted, _, _ := compactHistory(followed(turnWith("q", llm.ToolResult{CallID: "c", Content: structuredResult(t, "{"+strings.Join(fields, ",")+"}", false)})), HistoryCompaction{})
 	result := compacted[2].ToolResults[0].Content
 	_, marker := decodeCompacted(t, result)
 	if len(result) > DefaultHistoryCompaction.MaxResultBytes || len(marker.Omissions) > DefaultHistoryCompaction.MaxOmissions || marker.OmissionsOmitted == 0 {
@@ -223,13 +230,13 @@ func TestCompactHistoryRemovesOldTurnsAsALastResort(t *testing.T) {
 
 func TestPrepareHistoryDescribesTheHistorySent(t *testing.T) {
 	service := &Service{config: withServiceDefaults(ServiceConfig{Backend: "om3"})}
-	history := append(turnWith("first", llm.ToolResult{CallID: "a", Content: structuredResult(t, disks(24), true)}),
-		turnWith("second", llm.ToolResult{CallID: "b", Content: structuredResult(t, disks(24), true)})...)
+	history := followed(append(turnWith("first", llm.ToolResult{CallID: "a", Content: structuredResult(t, disks(24), true)}),
+		turnWith("second", llm.ToolResult{CallID: "b", Content: structuredResult(t, disks(24), true)})...))
 	sent, stats, err := service.prepareHistory(history)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stats.Policy != "v3" || stats.MaxResultBytes != 2<<10 || stats.MaxHistoryResultBytes != 16<<10 || stats.CompactedResults != 2 ||
+	if stats.Policy != "v4" || stats.MaxResultBytes != 2<<10 || stats.MaxHistoryResultBytes != 16<<10 || stats.CompactedResults != 2 ||
 		stats.LoadedBytes != historySize(history) || stats.CompactedBytes >= stats.LoadedBytes || stats.SentBytes != historySize(sent) || stats.RemovedTurns != 0 {
 		t.Fatalf("stats = %+v", stats)
 	}
@@ -275,7 +282,7 @@ func compactOne(t *testing.T, structured string, content string) (map[string]any
 	if !json.Valid(raw) {
 		t.Fatalf("invalid result %s", raw)
 	}
-	compacted, _, _ := compactHistory(turnWith("q", llm.ToolResult{CallID: "c", Content: raw}), HistoryCompaction{})
+	compacted, _, _ := compactHistory(followed(turnWith("q", llm.ToolResult{CallID: "c", Content: raw})), HistoryCompaction{})
 	result := compacted[2].ToolResults[0].Content
 	value, marker := decodeCompacted(t, result)
 	return value, marker, result
@@ -405,14 +412,14 @@ func TestHistoryCompactionPolicyIsCompletedOrRefused(t *testing.T) {
 // The results of the turns boundHistory leaves out count as removed, not
 // as compacted.
 func TestPrepareHistoryCountsTheResultsSent(t *testing.T) {
-	history := append(turnWith("first", llm.ToolResult{CallID: "a", Content: structuredResult(t, disks(24), true)}),
-		turnWith("second", llm.ToolResult{CallID: "b", Content: structuredResult(t, disks(24), true)})...)
-	service := &Service{config: withServiceDefaults(ServiceConfig{Backend: "om3", MaxHistoryMessages: 4})}
+	history := followed(append(turnWith("first", llm.ToolResult{CallID: "a", Content: structuredResult(t, disks(24), true)}),
+		turnWith("second", llm.ToolResult{CallID: "b", Content: structuredResult(t, disks(24), true)})...))
+	service := &Service{config: withServiceDefaults(ServiceConfig{Backend: "om3", MaxHistoryMessages: 6})}
 	sent, stats, err := service.prepareHistory(history)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(sent) != 4 || stats.RemovedTurns != 1 || stats.CompactedResults != 1 {
+	if len(sent) != 6 || stats.RemovedTurns != 1 || stats.CompactedResults != 1 {
 		t.Fatalf("%d messages sent, stats = %+v", len(sent), stats)
 	}
 }
@@ -512,7 +519,9 @@ func TestCompactHistoryKeepsASearchResultWhole(t *testing.T) {
 	}
 	history := turnWith("search", llm.ToolResult{CallID: "s", Content: search})
 	history[1].ToolCalls[0].Name = "search_tools"
-	for turn := range 6 {
+	// Four turns of results: with a fifth, their markers alone, with their
+	// note, would exceed the budget beside the search, which is left out.
+	for turn := range 4 {
 		var results []llm.ToolResult
 		for i := range 4 {
 			results = append(results, llm.ToolResult{CallID: fmt.Sprintf("t%d-%d", turn, i), Content: structuredResult(t, disks(24), true)})
@@ -641,14 +650,14 @@ func TestCompactHistoryKeepsTheTurnsBeforeALastTurnOverTheBudget(t *testing.T) {
 
 func TestCompactHistoryKeepsTheLastTurnWhenATurnBeforeIsReduced(t *testing.T) {
 	// A text of a turn before, over the budget alone, is reduced to a
-	// marker; the structured results of the last turn are compacted to
-	// their own budget, not to a marker.
+	// marker; the structured results of the last turn, followed up, are
+	// compacted to their own budget, not to a marker.
 	docs := named(turnWith("docs", llm.ToolResult{CallID: "d", Content: textResult(17000)}), "search_docs")
 	var results []llm.ToolResult
 	for i := range 3 {
 		results = append(results, llm.ToolResult{CallID: fmt.Sprint("s", i), Content: structuredResult(t, disks(24), true)})
 	}
-	history := append(docs, turnWith("disks", results...)...)
+	history := followed(append(docs, turnWith("disks", results...)...))
 	compacted, stats, _ := compactHistory(history, HistoryCompaction{})
 	if stats.RemovedTurns != 0 || resultBytes(compacted) > DefaultHistoryCompaction.MaxHistoryResultBytes {
 		t.Fatalf("stats %+v, results hold %d bytes", stats, resultBytes(compacted))
@@ -810,8 +819,33 @@ func TestCompactHistoryKeepsTheHistoryOfTheTurnsBefore(t *testing.T) {
 			if statsBefore.RemovedTurns != statsAfter.RemovedTurns {
 				continue // a turn left out starts again from the originals
 			}
-			// Both begin at the first turn kept.
-			changed += sameOrMarker(t, before, after, starts[n-1]-starts[statsAfter.RemovedTurns])
+			// A structured result of the last turn sent whole, where it
+			// would have been compacted, keeps the history in its budget.
+			first := starts[statsAfter.RemovedTurns]
+			for i := starts[n-1] - first; i < len(after); i++ {
+				for j, result := range after[i].ToolResults {
+					original := history[first+i].ToolResults[j].Content
+					if bytes.Contains(original, []byte(`"structuredContent"`)) && len(original) > DefaultHistoryCompaction.MaxResultBytes &&
+						string(result.Content) == string(original) && resultBytes(after) > DefaultHistoryCompaction.MaxHistoryResultBytes {
+						t.Fatalf("a result of the last turn sent whole brought the history to %d bytes", resultBytes(after))
+					}
+				}
+			}
+			last := max(starts[n-2]-first, 0)
+			changed += sameOrMarker(t, before, after, last)
+			for i := last; i < starts[n-1]-first; i++ {
+				for j, result := range before[i].ToolResults {
+					now := after[i].ToolResults[j].Content
+					if string(now) == string(result.Content) {
+						continue
+					}
+					whole := string(result.Content) == string(history[first+i].ToolResults[j].Content)
+					if whole && !bytes.Contains(now, []byte(`"_history_compaction"`)) || !whole && (markerAlone(result.Content) || !markerAlone(now)) {
+						t.Fatalf("message %d result %d of the last turn changed otherwise than from whole to compacted, or to a marker:\n%s\n%s", i, j, result.Content, now)
+					}
+					changed++
+				}
+			}
 			pairs++
 		}
 	}
@@ -1060,5 +1094,182 @@ func TestCompactValueKeepsSmallValuesPastTheDepth(t *testing.T) {
 	}
 	if _, ok := out["big"]; ok || !hasOmission(decodedMarker{Omissions: omissions}, omission{Path: "/a/big", Kind: omittedDepth, Omitted: 304}) {
 		t.Errorf("the large value past the depth was kept or not recorded: %+v %+v", out, omissions)
+	}
+}
+
+// The results of the last turn, the one the user follows up, are sent whole
+// while the history holds them; they take their compact form at the next
+// turn.
+func TestCompactHistorySendsTheLastTurnWhole(t *testing.T) {
+	original := structuredResult(t, disks(24), false)
+	history := turnWith("disks", llm.ToolResult{CallID: "a", Content: original})
+	compacted, stats, _ := compactHistory(history, HistoryCompaction{})
+	if string(compacted[2].ToolResults[0].Content) != string(original) || stats.CompactedResults != 0 {
+		t.Fatalf("the last turn was compacted: %+v", stats)
+	}
+	alone, _ := DefaultHistoryCompaction.compactResult(original, DefaultHistoryCompaction.MaxResultBytes)
+	compacted, stats, _ = compactHistory(followed(history), HistoryCompaction{})
+	if string(compacted[2].ToolResults[0].Content) != string(alone) || stats.CompactedResults != 1 {
+		t.Fatalf("followed up, the result did not take its compact form: %s", compacted[2].ToolResults[0].Content)
+	}
+}
+
+// A last turn larger than the budget keeps whole its smallest results that
+// fit, the others compacted, and the history holds the budget.
+func TestCompactHistorySendsTheSmallestResultsOfALargeLastTurnWhole(t *testing.T) {
+	var results []llm.ToolResult
+	for i, count := range []int{40, 60, 24, 80, 30, 50} {
+		results = append(results, llm.ToolResult{CallID: fmt.Sprint("r", i), Content: structuredResult(t, disks(count), false)})
+	}
+	history := turnWith("disks", results...)
+	compacted, _, _ := compactHistory(history, HistoryCompaction{})
+	if size := resultBytes(compacted); size > DefaultHistoryCompaction.MaxHistoryResultBytes {
+		t.Fatalf("results hold %d bytes", size)
+	}
+	whole := map[string]bool{}
+	for i, result := range compacted[2].ToolResults {
+		whole[result.CallID] = string(result.Content) == string(history[2].ToolResults[i].Content)
+	}
+	// The smallest, of 24 then 30 disks, fit whole; the largest does not.
+	if !whole["r2"] || !whole["r4"] || whole["r3"] {
+		t.Fatalf("results whole: %v", whole)
+	}
+}
+
+// Every marker carries the note that tells the model the answer of its turn
+// read the whole result: a text marker too.
+func TestTextMarkerCarriesTheNote(t *testing.T) {
+	marker, ok := DefaultHistoryCompaction.textMarker(textResult(4000))
+	if !ok {
+		t.Fatal("no marker")
+	}
+	_, decoded := decodeCompacted(t, marker)
+	if decoded.Note != compactionNote || decoded.Policy != HistoryCompactionPolicy {
+		t.Fatalf("marker = %s", marker)
+	}
+}
+
+// A collection that keeps none of its items or entries is left out of its
+// object, one omission of the whole value naming it: an empty one read as a
+// list of nothing. A collection empty in the result is kept.
+func TestCompactValueLeavesOutACollectionItKeepsNothingOf(t *testing.T) {
+	long := strings.Repeat("l", 300)
+	omissions := []omission{}
+	value := DefaultHistoryCompaction.compactValue(map[string]any{"lines": []any{long, "short"}, "empty": []any{}, "none": map[string]any{}, "node": "dev5n1"}, "", 8, 0, &omissions)
+	object := value.(map[string]any)
+	if _, ok := object["lines"]; ok {
+		t.Fatalf("an emptied array was kept: %v", object)
+	}
+	if list, ok := object["empty"].([]any); !ok || len(list) != 0 || object["node"] != "dev5n1" {
+		t.Fatalf("an array empty in the result was changed: %v", object)
+	}
+	if entries, ok := object["none"].(map[string]any); !ok || len(entries) != 0 {
+		t.Fatalf("an object empty in the result was changed: %v", object)
+	}
+	if !reflect.DeepEqual(omissions, []omission{{Path: "/lines", Kind: omittedValue, Omitted: 312}}) {
+		t.Fatalf("omissions = %+v", omissions)
+	}
+}
+
+// The resources of an instance, a dictionary by rid at the depth kept, are
+// left out whole rather than sent empty, and the instance keeps its
+// scalars.
+func TestCompactResultLeavesOutTheResourcesItEmpties(t *testing.T) {
+	resource := `{"type":"fs.flag","status":"up","log":[{"level":"info","message":"` + strings.Repeat("m", 120) + `"}],"provisioned":{"state":"true","mtime":"2026-12-11T10:00:00Z"}}`
+	var instances []string
+	for i := range 3 {
+		var resources []string
+		for j := range 4 {
+			resources = append(resources, fmt.Sprintf(`"fs#%d":%s`, j, resource))
+		}
+		instances = append(instances, fmt.Sprintf(`{"node":"n%d","avail":"up","resources":{%s}}`, i, strings.Join(resources, ",")))
+	}
+	raw := structuredResult(t, `{"path":"act/svc/web-01","instances":[`+strings.Join(instances, ",")+`]}`, false)
+	compacted, ok := DefaultHistoryCompaction.compactResult(raw, DefaultHistoryCompaction.MaxResultBytes)
+	if !ok || len(compacted) > DefaultHistoryCompaction.MaxResultBytes {
+		t.Fatalf("not compacted to its budget: %s", compacted)
+	}
+	if bytes.Contains(compacted, []byte(`{}`)) || bytes.Contains(compacted, []byte(`[]`)) && !bytes.Contains(compacted, []byte(`"content":[]`)) {
+		t.Fatalf("an emptied collection was sent: %s", compacted)
+	}
+	value, marker := decodeCompacted(t, compacted)
+	if value["path"] != "act/svc/web-01" {
+		t.Fatalf("value = %v", value)
+	}
+	named := false
+	for _, o := range marker.Omissions {
+		named = named || strings.HasSuffix(o.Path, "/resources") && (o.Kind == omittedValue || o.Kind == omittedDepth)
+	}
+	if !named {
+		t.Fatalf("the resources left out are not named: %s", compacted)
+	}
+}
+
+// A collection left out does not take the place of another: the entries kept
+// of an object count those sent.
+func TestCompactValueCountsTheCollectionsKept(t *testing.T) {
+	long := strings.Repeat("l", 300)
+	object := map[string]any{"a": []any{long}}
+	for i := range 10 {
+		object[fmt.Sprintf("b%d", i)] = []any{"x"}
+	}
+	omissions := []omission{}
+	value := DefaultHistoryCompaction.compactValue(object, "", 1, 0, &omissions)
+	kept := value.(map[string]any)
+	if _, ok := kept["a"]; ok || len(kept) != 1 || kept["b0"] == nil {
+		t.Fatalf("value = %v", kept)
+	}
+	if !slices.Contains(omissions, omission{Path: "", Kind: omittedObjectEntries, Kept: 1, Omitted: 9}) {
+		t.Fatalf("omissions = %+v", omissions)
+	}
+}
+
+// Past the bound of the omissions, those of the values left out whole are
+// kept: their key is gone, and only their omission tells it.
+func TestCompactedMarkerNamesTheValuesLeftOutFirst(t *testing.T) {
+	long := strings.Repeat("l", 300)
+	var fields []string
+	for i := range 20 {
+		fields = append(fields, fmt.Sprintf(`"s%02d":"%s"`, i, long))
+	}
+	fields = append(fields, `"zlines":["`+long+`","short"]`)
+	_, marker, _ := compactOne(t, "{"+strings.Join(fields, ",")+"}", "[]")
+	if marker.OmissionsOmitted == 0 || !hasOmission(marker, omission{Path: "/structuredContent/zlines", Kind: omittedValue, Omitted: 312}) {
+		t.Fatalf("omissions = %+v, %d omitted", marker.Omissions, marker.OmissionsOmitted)
+	}
+}
+
+// An array the depth empties, its first item nested too deep, is left out,
+// its omission naming it, not sent empty.
+func TestCompactResultLeavesOutAnArrayTheDepthEmpties(t *testing.T) {
+	deep := `{"a":{"b":{"c":{"d":{"e":{"f":{"g":"` + strings.Repeat("v", 40) + `"}}}}}}}`
+	items := strings.TrimSuffix(strings.Repeat(deep+",", 30), ",")
+	value, marker, result := compactOne(t, `{"node":"dev5n1","items":[`+items+`]}`, "[]")
+	if bytes.Contains(result, []byte(`"items":[]`)) {
+		t.Fatalf("an emptied array was sent: %s", result)
+	}
+	if _, kept := value["items"]; !kept {
+		named := false
+		for _, o := range marker.Omissions {
+			named = named || o.Path == "/structuredContent/items"
+		}
+		if !named {
+			t.Fatalf("the array left out is not named: %s", result)
+		}
+	}
+}
+
+// A result of the last turn reduced to a marker, the turn over the budget
+// alone, stays a marker: only results compacted on their own are sent whole.
+func TestCompactHistoryKeepsAMarkerOfTheLastTurn(t *testing.T) {
+	docs := llm.ToolResult{CallID: "d", Content: textResult(20000)}
+	small := llm.ToolResult{CallID: "s", Content: structuredResult(t, disks(24), false)}
+	history := named(turnWith("docs", docs, small), "search_docs")
+	compacted, _, _ := compactHistory(history, HistoryCompaction{})
+	if !markerAlone(compacted[2].ToolResults[0].Content) {
+		t.Fatalf("the result over the budget alone was not reduced: %d bytes", len(compacted[2].ToolResults[0].Content))
+	}
+	if string(compacted[2].ToolResults[1].Content) != string(small.Content) || resultBytes(compacted) > DefaultHistoryCompaction.MaxHistoryResultBytes {
+		t.Fatalf("the small result is not whole, or the history holds %d bytes", resultBytes(compacted))
 	}
 }
