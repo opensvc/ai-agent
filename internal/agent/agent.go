@@ -673,7 +673,11 @@ func (a *Agent) run(ctx context.Context, history []llm.Message, state *Suspended
 		}
 		// The question that ran every tool it may asks for the answer too.
 		lastCall := iteration == a.config.MaxIterations || state.TotalToolCalls >= maxToolCallsPerAsk
-		request := llm.Request{Messages: withSendableCallIDs(messages), Tools: requestTools, NoToolCall: lastCall}
+		requestMessages := withSendableCallIDs(messages)
+		if lastCall {
+			requestMessages = withLastCallNote(requestMessages)
+		}
+		request := llm.Request{Messages: requestMessages, Tools: requestTools, NoToolCall: lastCall}
 		// The model call is timed on the clock of the agent: until its first
 		// event, the wait of the provider, and until its usage, the whole call.
 		var (
@@ -812,6 +816,31 @@ func callLimitRefusal(asked, ran int) (string, json.RawMessage) {
 			"Ask for fewer, or answer with what you have.", ran, maxToolCallsPerAsk, maxToolCallsPerAsk-ran, asked))
 	}
 	return "", nil
+}
+
+// lastCallNote ends the last tool result the model reads in the request
+// that takes no tool call. The request says so to the provider, but a model
+// whose prompt still lists the tools, as an open-weight model served with
+// them, may not see it and write a call as its answer.
+const lastCallNote = "No tool can run anymore for this question: the agent has reached its bound of tool calls. " +
+	"Answer now, in text, from the results above, and say what is left unchecked."
+
+// withLastCallNote is messages, the request copy, its last tool result
+// ended by lastCallNote when the last message holds tool results. The
+// history the turn keeps never holds the note.
+func withLastCallNote(messages []llm.Message) []llm.Message {
+	if len(messages) == 0 {
+		return messages
+	}
+	last := messages[len(messages)-1]
+	if last.Role != llm.RoleTool || len(last.ToolResults) == 0 {
+		return messages
+	}
+	noted := slices.Clone(messages)
+	results := slices.Clone(last.ToolResults)
+	results[len(results)-1].Content = withResultText(results[len(results)-1].Content, lastCallNote)
+	noted[len(noted)-1].ToolResults = results
+	return noted
 }
 
 // withoutReasoning returns messages without the reasoning of the model,
