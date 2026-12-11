@@ -2,6 +2,7 @@ package messages
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -131,6 +132,48 @@ func TestCreateRequestCachesThePromptBeforeItsVolatileText(t *testing.T) {
 	}
 	if body, _ := json.Marshal(wire); strings.Count(string(body), `"cache_control"`) != 1 || len(wire.Messages[0].Content) != 2 {
 		t.Fatalf("the last request caches the prompt: %s", body)
+	}
+}
+
+// The prompt of the last turn of the history holds a cache point: the
+// compaction sends the results of that turn whole, and compact at the next
+// turn, which shares the conversation up to that prompt. With the volatile
+// text of the prompt of the turn, four cache points, the most a request may
+// hold; none of the conversation on the last request of a turn.
+func TestCreateRequestCachesThePromptOfTheLastTurnOfTheHistory(t *testing.T) {
+	system := llm.Message{Role: llm.RoleSystem, Text: "instructions"}
+	call := func(id string) llm.Message {
+		return llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: id, Name: "health", Arguments: json.RawMessage(`{}`)}}}
+	}
+	result := func(id string) llm.Message {
+		return llm.Message{Role: llm.RoleTool, ToolResults: []llm.ToolResult{{CallID: id, Content: json.RawMessage(`{}`)}}}
+	}
+	messages := []llm.Message{system,
+		{Role: llm.RoleUser, Text: "first"}, call("a"), result("a"), {Role: llm.RoleAssistant, Text: "one"},
+		{Role: llm.RoleUser, Text: "second"}, call("b"), result("b"), {Role: llm.RoleAssistant, Text: "two"},
+		{Role: llm.RoleUser, Text: "third", Volatile: "<interface_context>[]</interface_context>"}, call("c"), result("c")}
+	wire, err := newCreateRequest("model", 100, llm.Request{Messages: messages})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(wire)
+	var marked []string
+	for _, message := range wire.Messages {
+		for _, block := range message.Content {
+			if block.CacheControl != nil && block.Type == "text" {
+				marked = append(marked, block.Text)
+			}
+		}
+	}
+	if strings.Count(string(body), `"cache_control"`) != 4 || !slices.Equal(marked, []string{"second", "third"}) {
+		t.Fatalf("cache points on %v: %s", marked, body)
+	}
+	wire, err = newCreateRequest("model", 100, llm.Request{Messages: messages, NoToolCall: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body, _ := json.Marshal(wire); strings.Count(string(body), `"cache_control"`) != 1 {
+		t.Fatalf("the last request caches the conversation: %s", body)
 	}
 }
 

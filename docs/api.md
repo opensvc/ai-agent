@@ -371,9 +371,11 @@ set in for them.
   stored in the history, nor shown in the messages of the conversation or a
   snapshot: the next prompt comes with the context of its own screen.
 - **Cache.** The context comes after the text of the prompt, past a cache
-  point of the Messages protocol: the next turns, which give the prompt
-  without it, still read the conversation up to the prompt from the cache
-  of the provider.
+  point of the Messages protocol: the next turn, which gives the prompt
+  without it, still reads the conversation up to the prompt from the cache
+  of the provider, as far as the history compaction leaves it unchanged; the
+  turn after, from the cache point the Messages protocol puts at the prompt
+  of the last turn of the history.
 - **Audit.** `conversation_run_started` and `unattended_run_started` carry
   `context_entries` and `context_bytes`, never the content.
 
@@ -1002,6 +1004,15 @@ only: a text that would imitate the envelope of an error is read as one.
 
 The model receives the earlier turns of a conversation as a compact copy;
 the stored messages, the feedback and the export keep the original results.
+The results of the last completed turn, the one the user follows up, are
+sent whole while the history holds them within its 16 KiB, the smallest
+first, the others in the compact form below: the model reads what its last
+answer was written from. They take their compact form at the next turn. A
+turn resumed after a confirmation reads the turn completed before it; a turn
+without results leaves the one before it compact, its marker and the system
+prompt then telling the model what it read. Without it, a
+model asked a follow-up compared its last answer with the compact copy, took
+the details it lacked for its own inventions and withdrew right answers.
 The tool calls, their arguments and call IDs are kept. Small results, errors,
 results with contents other than text, such as an image or a resource link,
 and the results of `search_tools` of the last turn and of the last turn that
@@ -1012,7 +1023,9 @@ scalars, such as a provenance,
 are kept, numbers as written and strings unchanged; a string over 256 bytes is omitted whole; collections
 keep their first items, 8 at first, fewer until the result fits, and an
 array keeps the prefix before its first item it cannot keep whole, so that
-the indexes stay true; an object of more than 32 entries, such as a status
+the indexes stay true; an array or an object of an object that keeps none
+of its items or entries is left out, an omission of the whole value naming
+it, rather than sent empty, which reads as a list of nothing; an object of more than 32 entries, such as a status
 per node, keeps its first entries; collections nested deeper than 6 levels
 are omitted, but a value of at most 256 bytes, such as counts by state. When
 the first items do not fit with their nested details, the depth kept is
@@ -1034,8 +1047,10 @@ content, such as one of `search_docs`, `search_code`, a skill, a resource or
 a former `search_tools`: a text is never cut. The compaction is replayed turn
 by turn, the decisions of each turn taken on that turn and the turns before
 it, never on the next ones, so that the history a turn sends begins as the
-one the turn before sent, up to the results of that turn, which a provider
-then reads from its cache. A turn whose results bring the history over 16
+one the turn before sent, up to the results of the turn before the last,
+sent whole then and compact now, which a provider then reads from its
+cache: the Messages protocol, whose cache is read at its cache points only,
+puts one at the prompt of the last turn of the history. A turn whose results bring the history over 16
 KiB:
 
 - reduces its own results, the largest first, while they exceed 16 KiB
@@ -1053,8 +1068,8 @@ back: restoring it would change the history the next turns share. A marker
 is never put in place of a smaller result. A turn left out, below, starts
 again from the original results; it may come back at the next turn, when a
 newer search lets the searches before it be reduced. The markers count in
-the 16 KiB, about 230 bytes each for a structured result and 165 for a text:
-past some 70 structured results or a hundred texts reduced, in a
+the 16 KiB, about 330 bytes each for a structured result and 260 for a text:
+past some 50 structured results or 60 texts reduced, in a
 conversation of a dozen turns or more, a turn reduces all the results before
 it, then those of the last turn too, until the history holds markers only,
 and then turns are left out, one more at each turn. The call and its
@@ -1069,17 +1084,25 @@ and in bytes, still apply after it, and leave the oldest turns out. A policy giv
 completed with the default values of its fields left at zero, and refused
 when invalid.
 
-A compacted result carries a `_history_compaction` field: the policy (`v3`;
-`v2` compacted the whole history again at each turn, which changed the
+A compacted result carries a `_history_compaction` field: a `note`, the
+same in every marker, that the result was compacted after its turn and that
+the answer of that turn was written from the whole result; the policy (`v4`;
+`v3` compacted the results of the last turn too, and left a collection that
+kept none of its items empty, and had no note; `v2` compacted the whole history again at each turn, which changed the
 history the turns shared, and `v1` kept the text results whole and could
 leave every turn out),
 `partial`, the original size, and its omissions, at most 16, each a JSON
 pointer into the result with its kind (`array_tail`, `object_entries`,
-`long_string`, `depth`, `content`, `value`) and the items kept and omitted;
+`long_string`, `depth`, `content`, `value`) and the items kept and omitted,
+the values left out whole first when they are more than 16;
 no artificial item is added to the data. The system prompt tells the model
-that omitted data is unknown, to read omitted details again with a read-only
-tool, never again with a tool that changes state, and that a new read is a
-new observation. Each run records the policy, its budgets, the sizes of the
+that it answered each turn from the complete results, that the history then
+keeps a compact copy marked by the system that runs it, not by the tool, and
+that data missing from it never shows an earlier answer was invented; that
+omitted data is unknown now, to read omitted details again with a read-only
+tool, never again with a tool that changes state, that a new read is a new
+observation, and that an earlier value omitted and not stated in an earlier
+answer is no longer available. Each run records the policy, its budgets, the sizes of the
 history loaded, compacted and sent, the results compacted and the turns left
 out.
 

@@ -17,7 +17,7 @@ import (
 // HistoryCompactionPolicy names the compaction of the history below; it is
 // recorded with each run, so that a change of policy is visible in the
 // feedback.
-const HistoryCompactionPolicy = "v3"
+const HistoryCompactionPolicy = "v4"
 
 // HistoryCompaction bounds the tool results of the earlier turns a model
 // request carries. The stored messages are never changed: the model
@@ -66,8 +66,14 @@ type HistoryStats struct {
 	RemovedTurns     int `json:"removed_turns"`
 }
 
+// compactionNote is the note of every marker: the model, reading a compact
+// copy below an answer that cites what it omits, otherwise takes the
+// omissions for its own inventions and withdraws a right answer.
+const compactionNote = "compacted after its turn; the answer of that turn was written from the whole result"
+
 // historyMarker is the _history_compaction field of a compacted result.
 type historyMarker struct {
+	Note             string     `json:"note"`
 	Policy           string     `json:"policy"`
 	Partial          bool       `json:"partial"`
 	OriginalBytes    int        `json:"original_bytes"`
@@ -92,7 +98,7 @@ const (
 	omittedLongString    = "long_string"    // a string longer than MaxStringBytes, in bytes
 	omittedDepth         = "depth"          // a value nested deeper than MaxDepth, in bytes
 	omittedContent       = "content"        // the text contents beside the structured content
-	omittedValue         = "value"          // the whole structured content, in bytes
+	omittedValue         = "value"          // a whole value, such as the structured content or a collection left empty, in bytes
 )
 
 // withDefaults completes a policy: a field left at zero takes its default
@@ -135,7 +141,8 @@ const searchTool = agent.SearchToolName
 // policy, what it did, and the indexes of the messages holding a compacted
 // result, one per result. Small results, errors and the searches the agent
 // reads back are kept as they are; the others are compacted turn by turn, so
-// that the history a turn sends begins as the one the turn before sent, see
+// that the history a turn sends begins as the one the turn before sent, up
+// to the results of the last turn, sent whole while they fit, see
 // compactTurns. When the results still exceed MaxHistoryResultBytes, the
 // oldest turn is left out whole and the turns kept are compacted again from
 // their original results, so that a turn left out frees its room for the
@@ -275,6 +282,11 @@ func (f *resultForms) marker(at [2]int) (json.RawMessage, bool) {
 // turn that searched, at each step, are kept. It returns the copy, the size
 // of its results and the indexes of the messages holding a compacted result,
 // one per result.
+//
+// Then the results of the last turn, the last completed one, that the user
+// follows up, not reduced to a marker, are sent whole while the results hold
+// the budget, the smallest first: they take their compact form at the next
+// turn.
 func (c HistoryCompaction) compactTurns(history []llm.Message, offset int, forms *resultForms) ([]llm.Message, int, []int) {
 	type ref struct{ message, result int }
 	var refs []ref
@@ -389,6 +401,27 @@ func (c HistoryCompaction) compactTurns(history []llm.Message, offset int, forms
 			reduceTurn(c.MaxHistoryResultBytes - before)
 		}
 	}
+	// The results of the last turn, the one the user follows up, are sent
+	// whole while the history holds them, the smallest first: the model
+	// reads what its last answer was written from. They take their compact
+	// form at the next turn, so that the history of a turn begins as the
+	// turn before sent it, up to the results of the turn before the last.
+	whole := map[ref]bool{}
+	total := 0
+	var last []ref
+	for _, r := range refs {
+		total += size(r)
+		if turnOf[r] == turn && !marked[r] {
+			last = append(last, r)
+		}
+	}
+	original := func(r ref) json.RawMessage { return history[r.message].ToolResults[r.result].Content }
+	sort.SliceStable(last, func(i, j int) bool { return len(original(last[i])) < len(original(last[j])) })
+	for _, r := range last {
+		if grown := total - size(r) + len(original(r)); grown <= c.MaxHistoryResultBytes {
+			total, whole[r] = grown, true
+		}
+	}
 	messages := make([]llm.Message, len(history))
 	for i, message := range history {
 		message.ToolCalls = slices.Clone(message.ToolCalls)
@@ -396,11 +429,14 @@ func (c HistoryCompaction) compactTurns(history []llm.Message, offset int, forms
 		messages[i] = message
 	}
 	var indexes []int
-	total := 0
+	total = 0
 	for _, r := range refs {
 		content := forms.compacted(at(r), search[r])
 		if marked[r] {
 			content, _ = forms.marker(at(r))
+		}
+		if whole[r] {
+			content = original(r)
 		}
 		if !bytes.Equal(content, history[r.message].ToolResults[r.result].Content) {
 			messages[r.message].ToolResults[r.result].Content = content
@@ -451,8 +487,14 @@ func (c HistoryCompaction) compactResult(raw json.RawMessage, budget int) (json.
 		}
 	}
 	encode := func(contents []any, value any, omissions []omission, withValue bool) json.RawMessage {
-		marker := historyMarker{Policy: HistoryCompactionPolicy, Partial: true, OriginalBytes: len(raw), Omissions: omissions}
+		marker := historyMarker{Note: compactionNote, Policy: HistoryCompactionPolicy, Partial: true, OriginalBytes: len(raw), Omissions: omissions}
 		if len(marker.Omissions) > c.MaxOmissions {
+			// The values left out whole are named first: their key is gone
+			// from the result, and only their omission tells they were.
+			marker.Omissions = slices.Clone(marker.Omissions)
+			slices.SortStableFunc(marker.Omissions, func(a, b omission) int {
+				return wholeOmission(b) - wholeOmission(a)
+			})
 			marker.OmissionsOmitted = len(marker.Omissions) - c.MaxOmissions
 			marker.Omissions = marker.Omissions[:c.MaxOmissions]
 		}
@@ -528,7 +570,7 @@ func (c HistoryCompaction) textMarker(raw json.RawMessage) (json.RawMessage, boo
 	if !ok || len(contents) == 0 {
 		return nil, false
 	}
-	marker := historyMarker{Policy: HistoryCompactionPolicy, Partial: true, OriginalBytes: len(raw),
+	marker := historyMarker{Note: compactionNote, Policy: HistoryCompactionPolicy, Partial: true, OriginalBytes: len(raw),
 		Omissions: []omission{{Path: "/content", Kind: omittedArrayTail, Omitted: len(contents)}}}
 	data, _ := json.Marshal(map[string]any{"content": []any{}, "_history_compaction": marker})
 	return data, true
@@ -638,7 +680,19 @@ func (c HistoryCompaction) compactValue(value any, path string, items int, depth
 				omitted = append(omitted, key)
 			default:
 				collections++
-				out[key] = c.compactValue(child, childPath, items, depth+1, omissions)
+				before := len(*omissions)
+				compacted := c.compactValue(child, childPath, items, depth+1, omissions)
+				// A collection that keeps none of its items or entries is
+				// left out, one omission of the whole value naming it: an
+				// empty one reads as a list of nothing, which a model took
+				// for the result of the tool. Its place goes to the next.
+				if emptied(child, compacted) {
+					data, _ := json.Marshal(child)
+					*omissions = append((*omissions)[:before], omission{Path: childPath, Kind: omittedValue, Omitted: len(data)})
+					collections--
+					continue
+				}
+				out[key] = compacted
 			}
 		}
 		if len(omitted) > 0 {
@@ -670,6 +724,31 @@ func (c HistoryCompaction) compactValue(value any, path string, items int, depth
 	default:
 		return value
 	}
+}
+
+// wholeOmission ranks the omissions kept past their bound: first the
+// collections left out, then the other values whose key is gone from the
+// result, long strings and values past the depth, then the others.
+func wholeOmission(o omission) int {
+	switch o.Kind {
+	case omittedValue:
+		return 2
+	case omittedLongString, omittedDepth:
+		return 1
+	}
+	return 0
+}
+
+// emptied tells a collection the compaction left empty, not empty in the
+// result.
+func emptied(original, compacted any) bool {
+	switch typed := compacted.(type) {
+	case []any:
+		return len(typed) == 0 && len(original.([]any)) > 0
+	case map[string]any:
+		return len(typed) == 0 && len(original.(map[string]any)) > 0
+	}
+	return false
 }
 
 func isScalar(value any) bool {

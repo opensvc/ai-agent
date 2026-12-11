@@ -93,6 +93,19 @@ func buildCreateRequest(model string, maxTokens int, request llm.Request, replay
 	if replay {
 		answers = replayable(request.Messages, result.Fingerprint)
 	}
+	// The prompt of the last turn of the history, the one before the prompt
+	// of the turn: the history compaction sends the results of that turn
+	// whole, and compact at the next turn, so that the conversation up to
+	// that prompt is the prefix the next turn shares.
+	boundary, users := -1, 0
+	for index := len(request.Messages) - 1; index >= 0; index-- {
+		if request.Messages[index].Role == llm.RoleUser {
+			if users++; users == 2 {
+				boundary = index
+				break
+			}
+		}
+	}
 	pending := make(map[string]struct{})
 	seen := make(map[string]struct{})
 	appendMessage := func(role string, blocks []wireBlock) {
@@ -113,6 +126,12 @@ func buildCreateRequest(model string, maxTokens int, request llm.Request, replay
 			}
 		case llm.RoleUser:
 			blocks := []wireBlock{{Type: "text", Text: message.Text}}
+			// A cache point at the prompt of the last turn of the history:
+			// the next turn reads the conversation up to it from the cache.
+			// None for the last request of a turn, as below.
+			if index == boundary && !request.NoToolCall {
+				blocks[0].CacheControl = &cacheControl{Type: "ephemeral"}
+			}
 			if message.Volatile != "" {
 				// A cache point before the volatile text: the next requests,
 				// the message given without it, read the prefix up to the
@@ -171,8 +190,9 @@ func buildCreateRequest(model string, maxTokens int, request llm.Request, replay
 	if len(result.Messages) == 0 || result.Messages[0].Role != "user" || result.Messages[len(result.Messages)-1].Role != "user" {
 		return createRequest{}, fmt.Errorf("Messages history must begin and end with a user message or tool results")
 	}
-	// Two cache points, three with a volatile text (above): the tools and
-	// the system prompt, the same for every request of the backend, and the
+	// Two cache points, three with a volatile text or a turn before, four
+	// with both (above), the most a request may hold: the tools and the
+	// system prompt, the same for every request of the backend, and the
 	// conversation up to its last message, which the next request of the
 	// turn extends.
 	if len(system) != 0 {

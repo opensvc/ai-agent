@@ -68,9 +68,11 @@ Messages requests ask the provider to cache, for five minutes, the tools and
 the system prompt, and the conversation up to its last message, which the
 next model call of the turn reads again, but on its last call, which takes
 no tool call and would read it nowhere. A prompt that comes with the context
-of the interface is cached up to its text, the context after it: the next
-turns, which give the prompt without it, read the conversation up to the
-prompt from the cache. The audit line `llm_usage` of each call tells the
+of the interface is cached up to its text, the context after it. A cache
+point at the prompt of the last turn of the history lets the next turn read
+the conversation up to it from the cache: the results of that turn, sent
+whole, are compact at the next turn (see the history compaction in
+[docs/api.md](docs/api.md)). The audit line `llm_usage` of each call tells the
 tokens read from and written to the cache.
 Messages supports streamed text and MCP tool calls, without provider-hosted
 tools. The thinking of a model that thinks by default, such as the recent
