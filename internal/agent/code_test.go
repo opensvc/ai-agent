@@ -112,8 +112,9 @@ func TestSearchCodeMarksTheValuesTheCodeUses(t *testing.T) {
 	}
 	// Searched again in the turn: the file is noted, the value given whole,
 	// its few lines costing no more than the note.
+	// The value given again is no news: the search says nothing is new.
 	result, got = search()
-	if result.IsError || !strings.Contains(got, "File: daemon/hb/main.go:3-6\n\n"+alreadyGiven) || !strings.Contains(got, value) {
+	if result.IsError || !strings.Contains(got, "File: daemon/hb/main.go:3-6\n\n"+alreadyGiven) || !strings.Contains(got, value) || !strings.HasSuffix(got, codeNothingNew) {
 		t.Errorf("again = %v %q", result.IsError, got)
 	}
 }

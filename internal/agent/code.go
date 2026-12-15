@@ -100,6 +100,12 @@ var codeSearchesSpent = fmt.Sprintf("The code searches of this question are spen
 // book did not answer.
 const docsThenCode = "When these sections do not say how the daemon behaves, such as a timeout, a retry, an order or a decision of its own, search its code with search_code before answering, rather than answering from memory or saying it is not documented."
 
+// codeNothingNew closes a code search that gave no declaration the turn had
+// not returned, in place of codeReading, as docsNothingNew does for the book.
+// A name of another package the code uses is still searched.
+const codeNothingNew = "Nothing new: the declarations these keywords match best were all returned earlier in this turn. " +
+	"While they are above, do not search the code again for the same thing with other keywords: search again only for another name this code uses, as package.Name, else answer from the code above, saying what it did not show."
+
 // codeReading closes the declarations of a code search: the code tells what
 // the daemon does, not what the user should do.
 const codeReading = "This is the source code of the daemon at the version named above: it tells what the daemon does and why, not what the user should do, and a constant or a comment holds at this version only, a cluster running another version possibly behaving otherwise. " +
@@ -168,6 +174,7 @@ func searchCode(ctx context.Context, source CodeSource, session MCPSession, call
 	}
 	sourceLine := text.String()
 	text.WriteString("\n\n")
+	fresh := false
 	for i, result := range results {
 		if i > 0 {
 			text.WriteString(sectionSeparator)
@@ -176,14 +183,26 @@ func searchCode(ctx context.Context, source CodeSource, session MCPSession, call
 		if result.Used {
 			heading += ", used above"
 		}
-		// A value used is given again rather than noted: the note would cost
-		// as much as its few lines.
-		if code := strings.TrimRight(result.Text, "\n"); result.Used || given.give(sourceLine, heading, code) {
+		code := strings.TrimRight(result.Text, "\n")
+		switch {
+		case result.Used:
+			// A value used is given again rather than noted: the note
+			// would cost as much as its few lines.
 			fmt.Fprintf(&text, "%s\n\n```go\n%s\n```", heading, code)
-		} else {
+		case given.give(sourceLine, heading, code):
+			fresh = true
+			fmt.Fprintf(&text, "%s\n\n```go\n%s\n```", heading, code)
+		default:
 			fmt.Fprintf(&text, "%s\n\n%s", heading, alreadyGiven)
 		}
 	}
-	text.WriteString("\n\n---\n\n" + codeReading)
+	// The values used do not count: they follow the declarations, given
+	// again whole, though one may be new when the bound of the values left
+	// it out of an earlier search.
+	closing := codeReading
+	if !fresh {
+		closing = codeNothingNew
+	}
+	text.WriteString(sectionSeparator + closing)
 	return llm.ToolResult{CallID: call.ID, Content: textToolResult(text.String())}, nil
 }

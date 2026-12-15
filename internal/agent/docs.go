@@ -138,6 +138,15 @@ const maxVersionBytes = 64
 const docsReading = "These sections describe OpenSVC, not this cluster. A value shown in an example is no default: never take one for the answer. " +
 	"When the sections do not state the answer, look for it with the tools before saying the documentation does not."
 
+// docsNothingNew closes a documentation search that gave no section the
+// turn had not returned, in place of docsReading: the model searched the book
+// again with other words for the same sections, up to the bound of the
+// calls of its answer, rather than going on from those it read. It names the
+// best matches only, the search giving a few, and holds while they are above,
+// the history compaction of a later turn possibly reducing them.
+const docsNothingNew = "Nothing new: the sections these keywords match best were all returned earlier in this turn. " +
+	"While they are above, do not search the documentation again for the same thing with other keywords: go on from them and from the other tools, and say what the documentation does not state once those did not answer."
+
 // docsTool is the definition of search_docs, the release lines of source
 // listed for the model to pick.
 func docsTool(source DocsSource) llm.Tool {
@@ -208,18 +217,25 @@ func searchDocs(ctx context.Context, source DocsSource, session MCPSession, call
 	}
 	sourceLine := text.String()
 	text.WriteString("\n\n")
+	fresh := false
 	for i, section := range sections {
 		if i > 0 {
 			text.WriteString(sectionSeparator)
 		}
 		heading := fmt.Sprintf("Section: %s\nPage: %s", section.Title, section.Page)
 		body := section.Text
-		if !given.give(sourceLine, heading, body) {
+		if given.give(sourceLine, heading, body) {
+			fresh = true
+		} else {
 			body = alreadyGiven
 		}
 		fmt.Fprintf(&text, "%s\n\n%s", heading, body)
 	}
-	text.WriteString("\n\n---\n\n" + docsReading)
+	closing := docsReading
+	if !fresh {
+		closing = docsNothingNew
+	}
+	text.WriteString(sectionSeparator + closing)
 	if next != "" {
 		text.WriteString(" " + next)
 	}
