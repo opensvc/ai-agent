@@ -143,7 +143,7 @@ func TestSearchDocsTellsToSearchTheCode(t *testing.T) {
 	source := &fixedDocs{library: quorumBook(t)}
 	for arguments, want := range map[string]string{
 		`{"query":"how many arbitrators"}`: docsReading + " " + docsThenCode,
-		`{"query":"zzz"}`:                  "answer that the documentation does not say. " + docsThenCode,
+		`{"query":"zzz"}`:                  "other English keywords. " + docsThenCode + " Else answer that the documentation does not say.",
 	} {
 		result, err := searchDocs(context.Background(), source, nil, llm.ToolCall{ID: "1", Name: SearchDocsToolName, Arguments: json.RawMessage(arguments)}, docsThenCode, givenSections{})
 		if err != nil || !strings.HasSuffix(toolText(t, result), want) {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -29,6 +30,8 @@ func (f *fixedDocs) Docs(_ context.Context, _ MCPSession, version string) (*docs
 	f.asked = append(f.asked, version)
 	return f.library, "This is the book of the 3.0 release line, the one of " + version + ".", nil
 }
+
+func (f *fixedDocs) LeftOut(func(string) bool) (string, []string) { return "", nil }
 
 func toolText(t *testing.T, result llm.ToolResult) string {
 	t.Helper()
@@ -343,5 +346,110 @@ func TestBooksTellsHowToNameTheVersionWhenNoneIsAsked(t *testing.T) {
 	}
 	if _, says, _ := (Books{Shelf: emptyShelf{}, Unasked: hint}).Docs(context.Background(), nil, ""); strings.Contains(says, hint) {
 		t.Errorf("no book: says %q", says)
+	}
+}
+
+// TestSearchDocsSaysWhereToReadWhatTheBookLeavesOut runs searches on an MCP
+// that lists the tools the note names: the result ends on it, after how to
+// read the sections, or that nothing is new, and before where to look in the
+// code; a search finding no section says it before answering that the book
+// does not say. On a catalog searched, the tools it names are shown in the
+// next request. On an MCP that lists one of them only, the note is not said
+// and no tool is shown, a model not being sent to a tool it cannot call.
+func TestSearchDocsSaysWhereToReadWhatTheBookLeavesOut(t *testing.T) {
+	const note = "This book leaves out the keyword reference: call list_node_config_keywords or list_object_config_keywords."
+	keywordTools := []string{"list_node_config_keywords", "list_object_config_keywords"}
+	for _, test := range []struct {
+		name    string
+		tools   []string
+		queries []string
+		code    bool
+		// threshold set searches the catalog, the keyword tools hidden.
+		threshold int
+		// want is what the result of the last search ends on.
+		want  string
+		shown bool
+	}{
+		{name: "sections and code", tools: keywordTools, queries: []string{"arbitrators"}, code: true, want: docsReading + " " + note + " " + docsThenCode},
+		{name: "sections without code", tools: keywordTools, queries: []string{"arbitrators"}, want: docsReading + " " + note},
+		{name: "no section", tools: keywordTools, queries: []string{"zzz"}, code: true, want: "other English keywords. " + note + " " + docsThenCode + " Else answer that the documentation does not say."},
+		{name: "nothing new", tools: keywordTools, queries: []string{"arbitrators", "arbitrators"}, want: docsNothingNew + " " + note},
+		{name: "catalog searched", tools: append([]string{"get_node", "get_object_status"}, keywordTools...), queries: []string{"arbitrators"}, threshold: 1, want: docsReading + " " + note, shown: true},
+		{name: "one tool listed", tools: keywordTools[:1], queries: []string{"arbitrators"}, code: true, want: docsReading + " " + docsThenCode},
+		{name: "one tool listed, catalog searched", tools: []string{"get_node", "get_object_status", keywordTools[0]}, queries: []string{"arbitrators"}, threshold: 1, want: docsReading},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			session := &fakeSession{}
+			for _, name := range test.tools {
+				session.tools = append(session.tools, &mcp.Tool{Name: name, InputSchema: objectSchema()})
+			}
+			books := Books{Shelf: &shelfOf{library: quorumBook(t)}, LeftOutNote: note, LeftOutTools: keywordTools}
+			var steps []llmStep
+			for i, query := range test.queries {
+				steps = append(steps, func(_ llm.Request, emit llm.EmitFunc) error {
+					return emitEvents(emit,
+						llm.Event{Type: llm.EventToolCall, ToolCall: &llm.ToolCall{ID: fmt.Sprintf("call-%d", i), Name: SearchDocsToolName, Arguments: json.RawMessage(`{"query":"` + query + `"}`)}},
+						llm.Event{Type: llm.EventCompleted, FinishReason: llm.FinishReasonToolCalls},
+					)
+				})
+			}
+			var last []string
+			steps = append(steps, func(request llm.Request, emit llm.EmitFunc) error {
+				for _, tool := range request.Tools {
+					last = append(last, tool.Name)
+				}
+				return emitEvents(emit,
+					llm.Event{Type: llm.EventTextDelta, TextDelta: "Two arbitrators."},
+					llm.Event{Type: llm.EventCompleted, FinishReason: llm.FinishReasonCompleted},
+				)
+			})
+			config := Config{SystemPrompt: testSystemPrompt, MaxIterations: 4, Timeout: time.Minute, Docs: books, SearchThreshold: test.threshold}
+			if test.code {
+				config.Code = Codes{Shelf: &codeShelfOf{}}
+			}
+			agent, err := New(llm.SingleModel(&scriptedLLM{t: t, steps: steps}, "test-model"), func(context.Context) (MCPSession, error) { return session, nil }, config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var result llm.ToolResult
+			if _, err := agent.RunTurn(t.Context(), nil, "how many arbitrators", func(event Event) error {
+				if event.Type == EventToolFinished {
+					result = llm.ToolResult{Content: event.ToolResult}
+				}
+				return nil
+			}); err != nil {
+				t.Fatalf("RunTurn() error = %v", err)
+			}
+			if got := toolText(t, result); !strings.HasSuffix(got, test.want) || (!strings.Contains(test.want, note) && strings.Contains(got, note)) {
+				t.Errorf("result = %s", got)
+			}
+			for _, name := range keywordTools {
+				if shown := slices.Contains(last, name); test.threshold > 0 && shown != test.shown {
+					t.Errorf("%s shown %v in %v", name, shown, last)
+				}
+			}
+		})
+	}
+}
+
+// TestBooksLeftOutNeedsEveryToolItNames gives the note with its tools when
+// the MCP lists them all, nothing when one is missing, and the note alone
+// when it names no tool.
+func TestBooksLeftOutNeedsEveryToolItNames(t *testing.T) {
+	listed := func(names ...string) func(string) bool {
+		return func(name string) bool { return slices.Contains(names, name) }
+	}
+	books := Books{LeftOutNote: "note", LeftOutTools: []string{"a", "b"}}
+	if note, tools := books.LeftOut(listed("a", "b", "c")); note != "note" || !slices.Equal(tools, []string{"a", "b"}) {
+		t.Errorf("all listed: %q, %v", note, tools)
+	}
+	if note, tools := books.LeftOut(listed("a")); note != "" || tools != nil {
+		t.Errorf("one listed: %q, %v", note, tools)
+	}
+	if note, tools := (Books{LeftOutNote: "note"}).LeftOut(listed()); note != "note" || tools != nil {
+		t.Errorf("no tool named: %q, %v", note, tools)
+	}
+	if note, _ := (Books{}).LeftOut(listed("a")); note != "" {
+		t.Errorf("no note: %q", note)
 	}
 }

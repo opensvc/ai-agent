@@ -50,6 +50,21 @@ func TestDocsPromptStandsApart(t *testing.T) {
 	}
 }
 
+// TestDocsLeftOutNamesItsTools keeps the note and the tools it is said with
+// together: a tool renamed on one side only would send the model to a tool
+// not shown, or say the note without its tools.
+func TestDocsLeftOutNamesItsTools(t *testing.T) {
+	tools := DocsLeftOutTools()
+	if len(tools) == 0 {
+		t.Fatal("DocsLeftOutTools is empty: the note would be said whatever the MCP lists")
+	}
+	for _, name := range tools {
+		if !strings.Contains(DocsLeftOut, name) {
+			t.Errorf("DocsLeftOut does not name %q", name)
+		}
+	}
+}
+
 // TestCodePromptStandsApart keeps search_code out of the prompt of a backend
 // with no code to search, and keeps usage questions on the documentation.
 func TestCodePromptStandsApart(t *testing.T) {
