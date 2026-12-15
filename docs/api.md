@@ -715,15 +715,23 @@ all, those far under the best score left out: the page when it is short,
 else the run of its sections, up to 6 KiB, the section is in, cut between
 sections of level 2 where it can be, each opening on the headings it is
 under. The result names the book, its build and the agent release of its
-keyword reference, which release line it is the book of and why, and ends on
-how to read it: the sections describe OpenSVC, not the cluster, and a value
-of an example is no default. A section the turn already returned in full,
+keyword reference, which release line it is the book of and why, and closes
+on how to read it: the sections describe OpenSVC, not the cluster, and a
+value of an example is no default. A section the turn already returned in full,
 of the same book, under the same heading and with the same text, is given
 again as its heading and a note saying so, which tells to search again when
 it is no longer above, as after the history compaction of a later turn. A
 search that gives no section the turn had not returned ends, in place of how
 to read it, on a note saying nothing is new: while those sections are above,
-not to search the book again for the same thing with other keywords. A
+not to search the book again for the same thing with other keywords. With
+the code searchable, every search, one finding no section too, then says
+when to search the code. On om3, when the MCP lists both
+`list_node_config_keywords` and `list_object_config_keywords`, a note comes
+before it, after either closing, or in a search finding no section before
+answering that the book does not say: the book holds the history of the
+keywords, not their reference, and these tools give a keyword's default,
+values or scope; on a catalog searched, the two tools are then shown to the
+model, as those of a skill loaded. A
 refused search is a tool error for the model, not a failed turn. The name is the agent's: an MCP tool named `search_docs`
 fails the turn. Without a book, the tool and its prompt are left out.
 

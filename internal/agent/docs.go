@@ -34,6 +34,10 @@ type DocsSource interface {
 	// An error, such as a failed MCP transport while reading the version of
 	// the target, ends the turn.
 	Docs(ctx context.Context, session MCPSession, version string) (*docs.Library, string, error)
+	// LeftOut says where to read what the book leaves out, and the tools it
+	// names, listed telling those the MCP lists this turn; empty when there
+	// is nothing to say.
+	LeftOut(listed func(name string) bool) (note string, tools []string)
 }
 
 // BookShelf holds the books of a documentation by release line, as
@@ -59,6 +63,27 @@ type Books struct {
 	// Default to give one, such as one telling the model how to name the
 	// version of the nodes the question is about.
 	Unasked string
+	// LeftOutNote follows the sections of each search when the MCP lists
+	// every tool of LeftOutTools, the tools it names, such as one telling
+	// which tools serve the reference of the keywords the book leaves out.
+	// With none of them listed, or one only, it is not said: the system
+	// prompt may still name them.
+	LeftOutNote  string
+	LeftOutTools []string
+}
+
+// LeftOut gives LeftOutNote and its tools when the MCP lists every tool it
+// names: a model is not sent to a tool it cannot call.
+func (b Books) LeftOut(listed func(name string) bool) (string, []string) {
+	if b.LeftOutNote == "" {
+		return "", nil
+	}
+	for _, name := range b.LeftOutTools {
+		if !listed(name) {
+			return "", nil
+		}
+	}
+	return b.LeftOutNote, b.LeftOutTools
 }
 
 // Versions gives the release lines of the shelf.
@@ -208,7 +233,13 @@ func searchDocs(ctx context.Context, source DocsSource, session MCPSession, call
 		return fail(fmt.Sprintf("The documentation search was refused: %v. Search again with a few English keywords.", err))
 	}
 	if len(sections) == 0 {
-		return fail(strings.TrimSpace("No section of the documentation matches these keywords. Search again with other English keywords, or answer that the documentation does not say. " + next))
+		// What to read elsewhere comes before answering that the book does
+		// not say: a keyword's default is in no section.
+		message := "No section of the documentation matches these keywords. Search again with other English keywords."
+		if next != "" {
+			message += " " + next
+		}
+		return fail(message + " Else answer that the documentation does not say.")
 	}
 	var text strings.Builder
 	fmt.Fprintf(&text, "Documentation: %s.", library.Source())

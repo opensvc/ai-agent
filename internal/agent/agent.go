@@ -463,15 +463,29 @@ func (a *Agent) run(ctx context.Context, history []llm.Message, state *Suspended
 				// The calls the source makes to give the book, such as the
 				// read of the version of the cluster, are audited.
 				audited := &auditedSession{MCPSession: session, emit: emit, iteration: state.Iteration, purpose: "documentation_version", listed: selection.catalog}
-				// With the code searchable too, a search tells where to look
-				// for what the book does not say.
-				next := ""
+				// A search tells where to read what the book leaves out, and,
+				// with the code searchable too, where to look for what the
+				// book does not say.
+				leftOut, leftOutTools := a.config.Docs.LeftOut(selection.known)
+				next := leftOut
 				if a.config.Code != nil {
-					next = docsThenCode
+					next = strings.TrimSpace(next + " " + docsThenCode)
 				}
 				docsResult, err := searchDocs(ctx, a.config.Docs, audited, call, next, given)
 				if err != nil {
 					return false, fmt.Errorf("search the documentation: %w", err)
+				}
+				// The tools the note names are shown, as a skill shows its
+				// own: a hidden tool would be called without its schema, and
+				// a model whose tool calls follow the tools of its request
+				// could not call it at all. They stay shown when the turn
+				// resumes.
+				if leftOut != "" && selection.search {
+					selection.startBatch()
+					for _, name := range leftOutTools {
+						selection.show(name)
+					}
+					state.ActiveTools, state.FoundTools = slices.Clone(selection.active), slices.Clone(selection.found)
 				}
 				if err := emitAgentEvent(emit, Event{Type: EventToolFinished, ToolName: call.Name, ToolError: docsResult.IsError, ToolCallID: call.ID, ToolResult: docsResult.Content, Iteration: state.Iteration}); err != nil {
 					return false, err

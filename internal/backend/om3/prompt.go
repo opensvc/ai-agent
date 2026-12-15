@@ -27,6 +27,19 @@ Base conclusions on observed evidence, identify uncertainty, and keep the final 
 // nothing of it.
 const DocsPrompt = `For a question on how OpenSVC works, how to configure or do something with it, or what is advised, search the documentation with search_docs before answering, and answer from the sections it returns: the documentation describes OpenSVC, the tools observe this cluster. The documentation leaves out the reference of the configuration keywords, but says what each release added, removed and changed in them: when its sections do not answer about a keyword, its default or its values, read it with list_node_config_keywords or list_object_config_keywords, which give it at the version the cluster runs, before answering.`
 
+// DocsLeftOut follows the sections of each search: the book holds the
+// history of the keywords, not their reference, which the MCP serves at the
+// version the cluster runs. Told in the system prompt only, the model
+// searched the book or the code for the default of a keyword, the book never
+// holding it.
+const DocsLeftOut = "This book holds the history of the keywords, not their reference: for a keyword's default, values or scope, call list_node_config_keywords (node configuration) or list_object_config_keywords (an object, or the cluster with path cluster)."
+
+// DocsLeftOutTools are the tools DocsLeftOut names: without them listed, it
+// is not said; with them, they are shown to the model.
+func DocsLeftOutTools() []string {
+	return []string{"list_node_config_keywords", "list_object_config_keywords"}
+}
+
 // CodePrompt completes SystemPrompt when the backend has the code of the
 // daemon to search with search_code: without it, the model is offered no
 // such tool, and told nothing of it.

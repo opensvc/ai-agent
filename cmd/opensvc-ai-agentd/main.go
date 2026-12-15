@@ -84,7 +84,7 @@ func main() {
 	if shelf := loadDocs(docsConfig.URL); shelf != nil {
 		// A conversation of om3 is about one cluster: a search is about the
 		// release line its nodes run when the model names none.
-		om3Docs = agent.Books{Shelf: shelf, Default: clusterVersions.Version, DefaultIs: om3.DocsDefault, Unknown: om3.DocsUnknown}
+		om3Docs = agent.Books{Shelf: shelf, Default: clusterVersions.Version, DefaultIs: om3.DocsDefault, Unknown: om3.DocsUnknown, LeftOutNote: om3.DocsLeftOut, LeftOutTools: om3.DocsLeftOutTools()}
 		om3Prompt += "\n" + om3.DocsPrompt
 		// A fleet runs several: the latest book when the model names none.
 		oc3Docs = agent.Books{Shelf: shelf, Unasked: oc3.DocsUnasked}
