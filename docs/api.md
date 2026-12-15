@@ -721,6 +721,9 @@ of an example is no default. A section the turn already returned in full,
 of the same book, under the same heading and with the same text, is given
 again as its heading and a note saying so, which tells to search again when
 it is no longer above, as after the history compaction of a later turn. A
+search that gives no section the turn had not returned ends, in place of how
+to read it, on a note saying nothing is new: while those sections are above,
+not to search the book again for the same thing with other keywords. A
 refused search is a tool error for the model, not a failed turn. The name is the agent's: an MCP tool named `search_docs`
 fails the turn. Without a book, the tool and its prompt are left out.
 
@@ -808,7 +811,10 @@ ending its line, of at most 512 bytes; they come in the order they are
 named, at most 12 and 2 KiB beyond the 16 KiB, each under a heading marked
 used above. A file, a run or a declaration the turn already returned in
 full is given again as its path, lines and a note, as for `search_docs`; a
-value used is given again whole. A search takes English keywords or Go identifiers, an optional
+value used is given again whole. A search that gives no declaration the turn
+had not returned, the values used not counted, ends on a note saying nothing
+is new: while those declarations are above, not to search the code again for
+the same thing, except another name it uses as package.Name. A search takes English keywords or Go identifiers, an optional
 `limit` and an optional `version`. The code of a version is read the first
 time a search asks for it, a failed read asked again 10 minutes later;
 three versions are kept or being read, the latest code always among them,
