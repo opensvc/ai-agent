@@ -707,9 +707,14 @@ to configure or do something, or what is advised. The book is read from its
 `llms.txt`: the pages under `agent/`, and the history of the keywords,
 `changes.md` and `removed.md` of the keyword reference, listed in its
 optional section; the rest of the reference is left out, the daemon serving
-it to the tools at the version it runs. The pages are indexed in memory by
-section. A search takes English keywords, an optional `limit`, 1 to 5, 3 by
-default, and an optional `version`, the release line it is about; it gives,
+it to the tools at the version it runs. The `oc3` backend reads the pages
+under `collector/` too, the rules and the use of the collector, which its
+tools do not tell; `om3` does not, those pages pushing its own down in its
+searches. Each backend has its book, read and indexed apart, at most 1024
+sections each: a book past them is not read, the log warning past 80 %. The
+pages are indexed in memory by section. A search takes English keywords, an
+optional `limit`, 1 to 5, 3 by default, and an optional `version`, the
+release line it is about; it gives,
 the best first, the text holding each matching section, once each, 16 KiB in
 all, those far under the best score left out: the page when it is short,
 else the run of its sections, up to 6 KiB, the section is in, cut between
@@ -772,8 +777,10 @@ The version is not read while the agent has no book. The `oc3` backend has
 no default, a fleet running several lines: its prompt asks the model to name
 the line of the `agent_version` the collector reports for the nodes
 concerned, and a search naming none gives the latest book, its result
-telling the model, when the question is about given nodes, to search again
-with their `agent_version`. A version of a line newer than the latest book,
+telling the model, when the question is about the agent on given nodes
+rather than the collector itself, to search again with their
+`agent_version`; a question on the collector, not of a release line of the
+agent, names none. A version of a line newer than the latest book,
 of a line with no book, or naming no line, gets the latest book, the result
 saying so.
 

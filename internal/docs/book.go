@@ -20,15 +20,26 @@ var keywordHistory = map[string]bool{
 type Loader func(ctx context.Context, index string) (*Library, string, error)
 
 // BookLoader reads a book of the OpenSVC documentation with client: the
-// pages of the agent, under agent/, and the history of the keywords. The
-// reference of the keywords is left out, the daemon serving it to the tools
-// at the version it runs, and its 6 MB outweighing the prose in a search; so
-// are the howtos, written for v2.1, their install and commands not those of
-// v3.
-func BookLoader(client *http.Client) Loader {
+// pages of the agent, under agent/, the history of the keywords, and the
+// pages under each of prefixes, those a backend reads besides, such as the
+// pages of the collector. The reference of the keywords is left out, the
+// daemon serving it to the tools at the version it runs, and its 6 MB
+// outweighing the prose in a search; so are the howtos, written for v2.1,
+// their install and commands not those of v3.
+func BookLoader(client *http.Client, prefixes ...string) Loader {
 	return func(ctx context.Context, index string) (*Library, string, error) {
 		book, err := Fetch(ctx, client, index, func(_, path string) bool {
-			return strings.HasPrefix(path, "agent/") || keywordHistory[path]
+			if strings.HasPrefix(path, "agent/") || keywordHistory[path] {
+				return true
+			}
+			// An empty prefix would read every page, the keyword
+			// reference too: it reads none.
+			for _, prefix := range prefixes {
+				if prefix != "" && strings.HasPrefix(path, prefix) {
+					return true
+				}
+			}
+			return false
 		})
 		if err != nil {
 			return nil, "", err

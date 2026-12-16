@@ -4,7 +4,9 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -35,8 +37,12 @@ Keyword reference: OpenSVC agent v3.0.0-rc56.
 func book(t *testing.T, index string, pages map[string]string) (*httptest.Server, map[string]int) {
 	t.Helper()
 	reads := map[string]int{}
+	// The pages are read at once: the counts are kept under a lock.
+	var mu sync.Mutex
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
 		reads[r.URL.Path]++
+		mu.Unlock()
 		if r.URL.Path == "/v3.0/llms.txt" {
 			_, _ = w.Write([]byte(index))
 			return
@@ -137,5 +143,51 @@ func TestFetchReadsThePagesAfterALongLine(t *testing.T) {
 	}
 	if len(got.Pages) != 2 || got.Pages[0].Path != "agent/install.md" || got.Pages[1].Path != "agent/configure.quorum.md" {
 		t.Fatalf("pages = %+v", got.Pages)
+	}
+}
+
+// TestBookLoaderReadsThePagesOfItsPrefixes reads the pages of the agent and
+// the history of the keywords, and the pages under the prefixes a backend
+// gives, such as those of the collector: never the howtos nor the rest of
+// the keyword reference.
+func TestBookLoaderReadsThePagesOfItsPrefixes(t *testing.T) {
+	index := strings.Replace(testIndex, "## HOWTOs", "## Collector\n\n- [Collector > Checks](collector/checks.md): The checks the agents measure on their nodes.\n\n## HOWTOs", 1)
+	pages := map[string]string{
+		"agent/configure.quorum.md":           "# Cluster Quorum\n\nFrozen nodes do not evaluate quorum.\n",
+		"collector/checks.md":                 "# Checks\n\nA check without a threshold never raises an alert.\n",
+		"howtos/nfsha.md":                     "# NFS\n\nAn howto.\n",
+		"agent.reference.keywords/changes.md": "# Keyword changes\n\n## v3.0.0-rc56\n\n### Added\n\n- `cluster/ai.agent_url`\n",
+	}
+	for _, test := range []struct {
+		prefixes []string
+		want     []string
+	}{
+		{nil, []string{"agent/configure.quorum.md", "agent.reference.keywords/changes.md"}},
+		{[]string{"collector/"}, []string{"agent/configure.quorum.md", "collector/checks.md", "agent.reference.keywords/changes.md"}},
+	} {
+		server, reads := book(t, index, pages)
+		library, _, err := BookLoader(server.Client(), test.prefixes...)(context.Background(), server.URL+"/v3.0/llms.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var read []string
+		for path := range reads {
+			if path != "/v3.0/llms.txt" {
+				read = append(read, strings.TrimPrefix(path, "/v3.0/"))
+			}
+		}
+		slices.Sort(read)
+		want := slices.Sorted(slices.Values(test.want))
+		if !slices.Equal(read, want) {
+			t.Errorf("prefixes %q: read %q, want %q", test.prefixes, read, want)
+		}
+		sections, err := library.Search("check threshold alert", 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := slices.ContainsFunc(sections, func(section Section) bool { return section.Page == "collector/checks.md" })
+		if found != (len(test.prefixes) > 0) {
+			t.Errorf("prefixes %q: collector page found %v in %+v", test.prefixes, found, sections)
+		}
 	}
 }

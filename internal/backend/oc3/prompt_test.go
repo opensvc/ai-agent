@@ -36,7 +36,7 @@ func TestDocsPromptStandsApart(t *testing.T) {
 	if strings.Contains(SystemPrompt, "search_docs") {
 		t.Error("SystemPrompt names search_docs, offered only with a book")
 	}
-	for _, rule := range []string{"search_docs", "agent_version", "get_node", "list_nodes", "leave version out", "say so first in the answer"} {
+	for _, rule := range []string{"search_docs", "agent_version", "get_node", "list_nodes", "leave version out", "say so first in the answer", "The documentation describes the collector too", "for a question on the collector itself, leave version out"} {
 		if !strings.Contains(DocsPrompt, rule) {
 			t.Errorf("DocsPrompt lacks %q", rule)
 		}
@@ -46,7 +46,7 @@ func TestDocsPromptStandsApart(t *testing.T) {
 // TestDocsUnaskedNamesTheVersionOfTheNodes tells the model which version to
 // search again with, and how to read it.
 func TestDocsUnaskedNamesTheVersionOfTheNodes(t *testing.T) {
-	for _, word := range []string{"search again", "agent_version", "get_node", "list_nodes"} {
+	for _, word := range []string{"search again", "agent_version", "get_node", "list_nodes", "rather than the collector itself"} {
 		if !strings.Contains(DocsUnasked, word) {
 			t.Errorf("DocsUnasked lacks %q", word)
 		}
@@ -60,9 +60,17 @@ func TestCodePromptSearchesTheLatestCode(t *testing.T) {
 	if strings.Contains(SystemPrompt, "search_code") || strings.Contains(DocsPrompt, "search_code") {
 		t.Error("a prompt offered without the code names search_code")
 	}
-	for _, rule := range []string{"search_code", "Leave its version out, for the latest code, unless the user names a version", "not what the user should do"} {
+	for _, rule := range []string{"search_code", "Leave its version out, for the latest code, unless the user names a version", "not what the user should do", "For a question on the collector itself, do not search the code"} {
 		if !strings.Contains(CodePrompt, rule) {
 			t.Errorf("CodePrompt lacks %q", rule)
 		}
+	}
+}
+
+// TestDocsPagesReadTheCollector reads the pages of the collector besides
+// those of the agent: its tools do not tell its rules.
+func TestDocsPagesReadTheCollector(t *testing.T) {
+	if pages := DocsPages(); len(pages) != 1 || pages[0] != "collector/" {
+		t.Errorf("DocsPages() = %q", pages)
 	}
 }

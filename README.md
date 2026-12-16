@@ -141,9 +141,11 @@ With `OPENSVC_AI_DOCS_URL`, the root of the OpenSVC book, the `om3` and
 `oc3` backends offer the model `search_docs`, a search of the book: at
 startup the agent reads its `versions.json`, the `llms.txt` of its latest
 release line and the pages under `agent/` and the keyword history it lists,
-from that host only, in 60 s at most, and holds their index in memory, about
-2 MiB. A book that cannot be read at startup is read again on a search,
-every minute at most, said in the log; the search answers meanwhile that it
+and for `oc3` the pages under `collector/` too, from that host only, the
+two books at once in 60 s at most, and holds the index of each backend in
+memory, about 3 MiB for `om3` and 5 MiB for `oc3`. A
+book that cannot be read at startup is read again on a search, every minute
+at most, said in the log; the search answers meanwhile that it
 cannot be read, the rest served. Every 15 minutes, on a search, the agent
 reads `versions.json` and the `llms.txt` of the latest book again, and the
 latest book when its build changed: a book deployed again is seen without a

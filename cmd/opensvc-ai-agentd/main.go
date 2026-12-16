@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -75,19 +76,25 @@ func main() {
 	if err != nil {
 		log.Fatalf("create LLM clients: %v", err)
 	}
-	// One shelf of books serves both backends. With no book, a source stays
-	// nil, not a source holding nil: the backends offer no search.
+	// Each backend has its shelf of books, of the pages it reads: oc3 reads
+	// the pages of the collector besides those of the agent, which would
+	// push the pages of the agent down in the searches of om3. With no book,
+	// a source stays nil, not a source holding nil: the backend offers no
+	// search.
 	var om3Docs, oc3Docs agent.DocsSource
 	om3Prompt, oc3Prompt := om3.SystemPrompt, oc3.SystemPrompt
 	// The version of a cluster is read once for the book and the code.
 	clusterVersions := om3.NewClusterVersions()
-	if shelf := loadDocs(docsConfig.URL); shelf != nil {
+	om3Shelf, oc3Shelf := loadShelves(docsConfig.URL, &http.Client{Timeout: 30 * time.Second}, mcpConfig.OC3SocketPath != "")
+	if om3Shelf != nil {
 		// A conversation of om3 is about one cluster: a search is about the
 		// release line its nodes run when the model names none.
-		om3Docs = agent.Books{Shelf: shelf, Default: clusterVersions.Version, DefaultIs: om3.DocsDefault, Unknown: om3.DocsUnknown, LeftOutNote: om3.DocsLeftOut, LeftOutTools: om3.DocsLeftOutTools()}
+		om3Docs = agent.Books{Shelf: om3Shelf, Default: clusterVersions.Version, DefaultIs: om3.DocsDefault, Unknown: om3.DocsUnknown, LeftOutNote: om3.DocsLeftOut, LeftOutTools: om3.DocsLeftOutTools()}
 		om3Prompt += "\n" + om3.DocsPrompt
+	}
+	if oc3Shelf != nil {
 		// A fleet runs several: the latest book when the model names none.
-		oc3Docs = agent.Books{Shelf: shelf, Unasked: oc3.DocsUnasked}
+		oc3Docs = agent.Books{Shelf: oc3Shelf, Unasked: oc3.DocsUnasked}
 		oc3Prompt += "\n" + oc3.DocsPrompt
 	}
 	// One shelf of code serves both backends, the code of a version read
@@ -232,29 +239,45 @@ type backendSpec struct {
 	newAuthenticator func(*mcpclient.Client) api.Authenticator
 }
 
-// loadDocs makes the shelf of the books of the documentation at root, nil
-// when none is configured: the backend then offers no documentation search.
-// A documentation that cannot be read at startup is read again on the
+// loadShelves makes the shelves of the books of the documentation at root,
+// both read at once, so that the startup waits 60 s at most: the one of om3,
+// the pages of the agent, and, withOC3, the one of oc3, the pages of the
+// collector too. A shelf is nil when none is configured or oc3 is not served.
+func loadShelves(root string, client *http.Client, withOC3 bool) (om3Shelf, oc3Shelf *docs.Shelf) {
+	var loads sync.WaitGroup
+	loads.Go(func() { om3Shelf = loadDocs("om3", root, client) })
+	if withOC3 {
+		loads.Go(func() { oc3Shelf = loadDocs("oc3", root, client, oc3.DocsPages()...) })
+	}
+	loads.Wait()
+	return om3Shelf, oc3Shelf
+}
+
+// loadDocs makes the shelf of the books of the documentation at root for
+// backend, the pages of the agent and those under prefixes, nil when none is
+// configured: the backend then offers no documentation search. A
+// documentation that cannot be read at startup is read again on the
 // searches, which answer that it cannot be read meanwhile.
-func loadDocs(root string) *docs.Shelf {
+func loadDocs(backend, root string, client *http.Client, prefixes ...string) *docs.Shelf {
+	// Each message names its backend.
+	logf := func(format string, args ...any) { log.Printf("documentation of "+backend+": "+format, args...) }
 	if root == "" {
-		log.Printf("documentation: none configured, no documentation search")
+		logf("none configured, no documentation search")
 		return nil
 	}
-	client := &http.Client{Timeout: 30 * time.Second}
-	shelf, err := docs.NewShelf(root, client, docs.BookLoader(client), log.Printf)
+	shelf, err := docs.NewShelf(root, client, docs.BookLoader(client, prefixes...), logf)
 	if err != nil {
-		log.Printf("documentation: %v; no documentation search", err)
+		logf("%v; no documentation search", err)
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	if err := shelf.Refresh(ctx); err != nil {
-		log.Printf("documentation: read %s: %v; read again on the next searches", shelf.Root(), err)
+		logf("read %s: %v; read again on the next searches", shelf.Root(), err)
 		return shelf
 	}
 	latest := shelf.Latest()
-	log.Printf("documentation: %s, %d sections, %d parents; release lines %s", latest.Source(), latest.Len(), latest.Parents(), strings.Join(shelf.Lines(), ", "))
+	logf("%s, %d sections, %d parents; release lines %s", latest.Source(), latest.Len(), latest.Parents(), strings.Join(shelf.Lines(), ", "))
 	return shelf
 }
 

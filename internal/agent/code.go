@@ -98,7 +98,7 @@ var codeSearchesSpent = fmt.Sprintf("The code searches of this question are spen
 // docsThenCode follows the sections of a documentation search when the code
 // of the daemon can be searched too: the model reads it at the moment the
 // book did not answer.
-const docsThenCode = "When these sections do not say how the daemon behaves, such as a timeout, a retry, an order or a decision of its own, search its code with search_code before answering, rather than answering from memory or saying it is not documented."
+const docsThenCode = "When these sections do not say how the agent daemon behaves, such as a timeout, a retry, an order or a decision of its own, search its code with search_code before answering, rather than answering from memory or saying it is not documented."
 
 // codeNothingNew closes a code search that gave no declaration the turn had
 // not returned, in place of codeReading, as docsNothingNew does for the book.
