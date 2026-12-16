@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/opensvc/ai-agent/internal/toolsearch"
 )
 
 const (
@@ -292,7 +294,12 @@ func (s *Shelf) read(ctx context.Context, index string) (library *Library, relea
 			library, release, err = nil, "", fmt.Errorf("index %s: panic: %v", index, r)
 		}
 	}()
-	return s.load(ctx, index)
+	library, release, err = s.load(ctx, index)
+	// A book past the bound of an index is not read at all: said before.
+	if err == nil && library != nil && library.Len() > toolsearch.MaxDocuments*8/10 {
+		s.logf("documentation: %s holds %d sections, past 80%% of the %d an index holds: a book past them cannot be read", library.Source(), library.Len(), toolsearch.MaxDocuments)
+	}
+	return library, release, err
 }
 
 // readVersions reads versions.json: empty when the documentation publishes

@@ -11,10 +11,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/opensvc/ai-agent/internal/config"
+	"github.com/opensvc/ai-agent/internal/docs"
 )
 
 func TestNewHTTPServerHardening(t *testing.T) {
@@ -160,5 +162,47 @@ func TestShutdownHTTPServerForcesCancellationAfterDeadline(t *testing.T) {
 	}
 	if err := <-requestDone; err == nil {
 		t.Fatal("forced connection close returned no client error")
+	}
+}
+
+// TestLoadShelvesReadsTheCollectorForOC3Only gives om3 the pages of the
+// agent, and oc3, when it is served, the pages of the collector too; with oc3
+// not served, its shelf is not made.
+func TestLoadShelvesReadsTheCollectorForOC3Only(t *testing.T) {
+	pages := map[string]string{
+		"/llms.txt": "# OpenSVC\n\nBuild: abc 2026-12-16.\nKeyword reference: OpenSVC agent v3.0.0-rc80.\n\n" +
+			"## Agent\n\n- [Freeze](agent/apps.operate.freeze.md): How to freeze a service.\n\n" +
+			"## Collector\n\n- [Checks](collector/checks.md): The checks of the collector.\n",
+		"/agent/apps.operate.freeze.md": "# Freeze\n\nA frozen service is not orchestrated.\n",
+		"/collector/checks.md":          "# Checks\n\nA check without a threshold never raises an alert.\n",
+	}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		page, ok := pages[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(page))
+	}))
+	defer server.Close()
+	collectorFound := func(t *testing.T, shelf interface {
+		Latest() *docs.Library
+	}) bool {
+		t.Helper()
+		sections, err := shelf.Latest().Search("check threshold alert", 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.ContainsFunc(sections, func(section docs.Section) bool { return section.Page == "collector/checks.md" })
+	}
+	om3Shelf, oc3Shelf := loadShelves(server.URL+"/", server.Client(), true)
+	if om3Shelf == nil || oc3Shelf == nil {
+		t.Fatalf("shelves om3 %v, oc3 %v", om3Shelf, oc3Shelf)
+	}
+	if collectorFound(t, om3Shelf) || !collectorFound(t, oc3Shelf) {
+		t.Errorf("collector found: om3 %v, oc3 %v", collectorFound(t, om3Shelf), collectorFound(t, oc3Shelf))
+	}
+	if om3Shelf, oc3Shelf := loadShelves(server.URL+"/", server.Client(), false); om3Shelf == nil || oc3Shelf != nil {
+		t.Errorf("oc3 not served: shelves om3 %v, oc3 %v", om3Shelf, oc3Shelf)
 	}
 }
