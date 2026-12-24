@@ -149,7 +149,7 @@ func TestRunTurnRejectsInvalidHistoryBeforeMCP(t *testing.T) {
 			agent, err := New(llm.SingleModel(&scriptedLLM{t: t}, "test-model"), func(context.Context) (MCPSession, error) {
 				connectCalls++
 				return &fakeSession{}, nil
-			}, Config{SystemPrompt: testSystemPrompt, MaxIterations: 2, Timeout: time.Minute})
+			}, Config{SystemPrompt: testSystemPrompt, MaxIterations: 2, MaxToolCalls: testMaxToolCalls, Timeout: time.Minute})
 			if err != nil {
 				t.Fatalf("create agent: %v", err)
 			}

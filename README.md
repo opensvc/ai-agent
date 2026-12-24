@@ -196,6 +196,7 @@ webapp origins, or `*` to allow all origins. Empty by default. See the
 | `OPENSVC_AI_MAX_CONCURRENT_ASKS_PER_USER` | `2`, or the instance limit if lower | 1 to the instance limit: the runs of one user of a backend and cluster at once |
 | `OPENSVC_AI_SHUTDOWN_TIMEOUT` | `30s` | `1s` to `5m` |
 | `OPENSVC_AI_AGENT_MAX_ITERATIONS` | `8` | 1 to 32 |
+| `OPENSVC_AI_AGENT_MAX_TOOL_CALLS` | `16` | 1 to 32: the tools a question may run in all; see [Tool calls of a question](#tool-calls-of-a-question) |
 | `OPENSVC_AI_AGENT_TIMEOUT` | `5m` | `1s` to `30m` |
 | `OPENSVC_AI_TOOL_SEARCH_SCORE_RATIO` | `0.30` | `0` to `1`; `0` shows every search result |
 | `OPENSVC_AI_TOOL_SEARCH_THRESHOLD` | `20` | `1` to `1024`, or `-1` to search only catalogs too large for one model request |
@@ -209,6 +210,22 @@ webapp origins, or `*` to allow all origins. Empty by default. See the
 
 Durations use the Go syntax, such as `90s` or `2h30m`. An invalid value
 prevents startup.
+
+### Tool calls of a question
+
+Before raising `OPENSVC_AI_AGENT_MAX_TOOL_CALLS`:
+
+- A model answer runs 8 tools at most, and the last iteration runs none: a
+  question runs at most 8 × (`OPENSVC_AI_AGENT_MAX_ITERATIONS` − 1) tools, 56 by
+  default. A model asking for one or two tools at a time reaches the bound of
+  the iterations first: raise it too.
+- Each result is read again by the next model calls of the question: more calls
+  cost more tokens and time. Past the context window of the model, the size of
+  a request or `OPENSVC_AI_AGENT_TIMEOUT`, the turn fails and its answer is
+  lost.
+
+Lowered while a turn waits for a confirmation, the bound refuses to resume a
+turn that ran more: its action does not run, and the user asks again.
 
 ## Start
 

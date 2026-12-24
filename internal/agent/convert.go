@@ -13,11 +13,10 @@ import (
 )
 
 // The bounds of the tool calls: an answer of the model asking for more than
-// maxToolCallsPerTurn, or a question running more than maxToolCallsPerAsk,
+// maxToolCallsPerTurn, or a question running more than Config.MaxToolCalls,
 // runs none of the calls of that answer, each answered with the bound.
 const (
 	maxToolCallsPerTurn     = 8
-	maxToolCallsPerAsk      = 16
 	maxToolArguments        = 256 << 10
 	maxToolResult           = 1 << 20
 	maxToolNameBytes        = 128

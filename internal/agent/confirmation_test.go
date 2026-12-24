@@ -1,11 +1,13 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/opensvc/ai-agent/internal/auth"
@@ -232,6 +234,41 @@ func TestResumeTurnRejectsAnInvalidDecisionOrStateBeforeMCP(t *testing.T) {
 	}
 	if session.closed || len(session.calls) != 0 {
 		t.Fatal("an invalid resume reached MCP")
+	}
+}
+
+// A suspended turn resumes within the bound of the calls the agent is
+// configured with, reached included; past it, as after a restart with a lower
+// bound, it is refused before MCP: its action does not run.
+func TestResumeTurnFollowsTheConfiguredBoundOfTheQuestion(t *testing.T) {
+	for _, test := range []struct {
+		ran, most int
+		refused   bool
+	}{{ran: 19, most: 20}, {ran: 20, most: 20}, {ran: 21, most: 20, refused: true}, {ran: 5, most: 4, refused: true}} {
+		session := &fakeSession{tools: []*mcp.Tool{destructiveTool("stop_object")}}
+		model := &scriptedLLM{t: t, steps: []llmStep{
+			callsStep(llm.ToolCall{ID: "call-1", Name: "stop_object", Arguments: json.RawMessage(`{"path":"web"}`)}),
+			answerStep(t, nil),
+		}}
+		agent, err := New(llm.SingleModel(model, "test-model"), func(context.Context) (MCPSession, error) { return session, nil },
+			Config{SystemPrompt: testSystemPrompt, MaxIterations: 8, MaxToolCalls: test.most, Timeout: time.Minute})
+		if err != nil {
+			t.Fatal(err)
+		}
+		first, err := agent.RunTurn(t.Context(), nil, "stop web", func(Event) error { return nil })
+		if err != nil || first.Suspended == nil {
+			t.Fatalf("got %+v %v", first, err)
+		}
+		// As if the calls before this one had run.
+		first.Suspended.TotalToolCalls = test.ran
+		_, err = agent.ResumeTurn(t.Context(), nil, *first.Suspended, DecisionApprove, func(Event) error { return nil })
+		if test.refused {
+			if err == nil || !strings.Contains(err.Error(), "out of range") || len(session.calls) != 0 {
+				t.Errorf("%d calls of %d: error %v, ran %d", test.ran, test.most, err, len(session.calls))
+			}
+		} else if err != nil || len(session.calls) != 1 {
+			t.Errorf("%d calls of %d: error %v, ran %d", test.ran, test.most, err, len(session.calls))
+		}
 	}
 }
 
