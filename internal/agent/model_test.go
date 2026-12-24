@@ -36,7 +36,7 @@ func newModelsAgent(t *testing.T, session *fakeSession, list ...llm.Model) *Agen
 		t.Fatal(err)
 	}
 	agent, err := New(models, func(context.Context) (MCPSession, error) { return session, nil },
-		Config{SystemPrompt: testSystemPrompt, MaxIterations: 4, Timeout: time.Minute})
+		Config{SystemPrompt: testSystemPrompt, MaxIterations: 4, MaxToolCalls: testMaxToolCalls, Timeout: time.Minute})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestRunTurnTellsItsModelWhenItFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	agent, err := New(models, func(context.Context) (MCPSession, error) { return nil, errors.New("MCP unreachable") },
-		Config{SystemPrompt: testSystemPrompt, MaxIterations: 4, Timeout: time.Minute})
+		Config{SystemPrompt: testSystemPrompt, MaxIterations: 4, MaxToolCalls: testMaxToolCalls, Timeout: time.Minute})
 	if err != nil {
 		t.Fatal(err)
 	}

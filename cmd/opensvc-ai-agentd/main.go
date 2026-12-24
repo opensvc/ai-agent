@@ -143,7 +143,7 @@ func main() {
 			Agent: conversation.NewAgentInfo(buildinfo.Version()),
 		}
 		backend, service, err := newBackend(spec, models, conversationStore, agent.Config{
-			Backend: spec.name, SystemPrompt: spec.systemPrompt, MaxIterations: agentConfig.MaxIterations, Timeout: agentConfig.Timeout,
+			Backend: spec.name, SystemPrompt: spec.systemPrompt, MaxIterations: agentConfig.MaxIterations, MaxToolCalls: agentConfig.MaxToolCalls, Timeout: agentConfig.Timeout,
 			SearchThreshold: agentConfig.SearchThreshold, SearchScoreRatio: agentConfig.SearchScoreRatio, Docs: spec.docs, Code: spec.code,
 		}, serviceConfig)
 		if err != nil {

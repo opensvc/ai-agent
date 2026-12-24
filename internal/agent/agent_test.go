@@ -19,6 +19,10 @@ import (
 // unchanged as the first message.
 const testSystemPrompt = "You are a test assistant."
 
+// testMaxToolCalls is the bound of a question in the tests, the default of
+// the configuration.
+const testMaxToolCalls = 16
+
 func TestAskReturnsDirectAnswerAndExposesAllTools(t *testing.T) {
 	session := &fakeSession{tools: []*mcp.Tool{
 		{Name: "get_cluster_health", Description: "Get health", InputSchema: objectSchema()},
@@ -308,8 +312,51 @@ func TestAskRefusesTheCallsPastTheBoundOfTheQuestion(t *testing.T) {
 	if len(refused) != 1 || refused[0] != (RefusedCalls{Bound: "question", Asked: 6, Ran: 12}) {
 		t.Fatalf("refused events = %#v", refused)
 	}
-	if len(session.calls) != maxToolCallsPerAsk {
-		t.Fatalf("executed %d tools, want exactly %d", len(session.calls), maxToolCallsPerAsk)
+	if len(session.calls) != testMaxToolCalls {
+		t.Fatalf("executed %d tools, want exactly %d", len(session.calls), testMaxToolCalls)
+	}
+}
+
+// The bound of the question is the configured one: 3 of the 5 calls it may
+// run ran, an answer asking for 3 more runs none, and the request after the
+// fifth takes no call.
+func TestAskFollowsTheConfiguredBoundOfTheQuestion(t *testing.T) {
+	session := &fakeSession{tools: []*mcp.Tool{{Name: "get_cluster_health", InputSchema: objectSchema()}}}
+	model := &scriptedLLM{t: t, steps: []llmStep{
+		multipleToolCallStep("get_cluster_health", 3),
+		multipleToolCallStep("get_cluster_health", 3),
+		func(request llm.Request, emit llm.EmitFunc) error {
+			_, results := refusalsOf(t, request)
+			for _, result := range results {
+				if !result.IsError || !strings.Contains(string(result.Content), "at most 5 per question, so 2 more at most can run") {
+					t.Fatalf("result = %#v", result)
+				}
+			}
+			if request.NoToolCall {
+				t.Fatal("no call is taken while 2 may run")
+			}
+			return multipleToolCallStep("get_cluster_health", 2)(request, emit)
+		},
+		func(request llm.Request, emit llm.EmitFunc) error {
+			if !request.NoToolCall {
+				t.Fatal("the request after the last call of the question still takes calls")
+			}
+			return emitEvents(emit,
+				llm.Event{Type: llm.EventTextDelta, TextDelta: "Here is what I read."},
+				llm.Event{Type: llm.EventCompleted, FinishReason: llm.FinishReasonCompleted},
+			)
+		},
+	}}
+	agent, err := New(llm.SingleModel(model, "test-model"), func(context.Context) (MCPSession, error) { return session, nil },
+		Config{SystemPrompt: testSystemPrompt, MaxIterations: 8, MaxToolCalls: 5, Timeout: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := agent.RunTurn(t.Context(), nil, "health", func(Event) error { return nil }); err != nil {
+		t.Fatalf("RunTurn() error = %v", err)
+	}
+	if len(session.calls) != 5 {
+		t.Fatalf("executed %d tools, want exactly 5", len(session.calls))
 	}
 }
 
@@ -323,7 +370,7 @@ func TestCallLimitRefusal(t *testing.T) {
 		{asked: 9, ran: 0, bound: "answer", want: "asked for 9 tools at once"},
 		{asked: 2, ran: 15, bound: "question", want: "so 1 more at most can run"},
 	} {
-		bound, refusal := callLimitRefusal(test.asked, test.ran)
+		bound, refusal := callLimitRefusal(test.asked, test.ran, testMaxToolCalls)
 		if bound != test.bound {
 			t.Errorf("callLimitRefusal(%d, %d) bound = %q, want %q", test.asked, test.ran, bound, test.bound)
 		}
@@ -385,7 +432,7 @@ func TestAskTimesOutAndClosesMCPSession(t *testing.T) {
 	model := &deadlineLLM{}
 	agent, err := New(llm.SingleModel(model, "test-model"), func(context.Context) (MCPSession, error) {
 		return session, nil
-	}, Config{SystemPrompt: testSystemPrompt, MaxIterations: 2, Timeout: 20 * time.Millisecond})
+	}, Config{SystemPrompt: testSystemPrompt, MaxIterations: 2, MaxToolCalls: testMaxToolCalls, Timeout: 20 * time.Millisecond})
 	if err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
@@ -506,7 +553,7 @@ func newTestAgent(t *testing.T, model llm.Client, session *fakeSession, maxItera
 			session.connectedWithJWT = true
 		}
 		return session, nil
-	}, Config{SystemPrompt: testSystemPrompt, MaxIterations: maxIterations, Timeout: time.Minute})
+	}, Config{SystemPrompt: testSystemPrompt, MaxIterations: maxIterations, MaxToolCalls: testMaxToolCalls, Timeout: time.Minute})
 	if err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
@@ -549,8 +596,22 @@ func emitEvents(emit llm.EmitFunc, events ...llm.Event) error {
 
 func TestNewRequiresASystemPrompt(t *testing.T) {
 	connect := func(context.Context) (MCPSession, error) { return nil, nil }
-	if _, err := New(llm.SingleModel(&scriptedLLM{}, "test-model"), connect, Config{SystemPrompt: " ", MaxIterations: 2, Timeout: time.Minute}); err == nil {
+	if _, err := New(llm.SingleModel(&scriptedLLM{}, "test-model"), connect, Config{SystemPrompt: " ", MaxIterations: 2, MaxToolCalls: testMaxToolCalls, Timeout: time.Minute}); err == nil {
 		t.Fatal("New() accepted an empty system prompt")
+	}
+}
+
+func TestNewRequiresPositiveBounds(t *testing.T) {
+	connect := func(context.Context) (MCPSession, error) { return nil, nil }
+	for name, config := range map[string]Config{
+		"no iterations":  {MaxToolCalls: 16},
+		"no tool calls":  {MaxIterations: 8},
+		"negative calls": {MaxIterations: 8, MaxToolCalls: -1},
+	} {
+		config.SystemPrompt, config.Timeout = testSystemPrompt, time.Minute
+		if _, err := New(llm.SingleModel(&scriptedLLM{}, "test-model"), connect, config); err == nil || !strings.Contains(err.Error(), "must be positive") {
+			t.Errorf("%s: error = %v", name, err)
+		}
 	}
 }
 

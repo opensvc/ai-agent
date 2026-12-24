@@ -79,7 +79,7 @@ type Event struct {
 
 // RefusedCalls is a model answer refused for the bound it passed: "answer",
 // more than maxToolCallsPerTurn calls at once, or "question", more than
-// maxToolCallsPerAsk in all.
+// Config.MaxToolCalls in all.
 type RefusedCalls struct {
 	Bound string
 	// Asked is the number of calls of the answer, Ran the number the

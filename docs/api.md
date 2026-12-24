@@ -143,11 +143,12 @@ Only one turn runs at a time in a conversation.
   `streaming_unavailable` or `stream_not_started`; a run that panics fails
   it, `agent_panicked`; a turn left running by a stop of the agent is
   marked interrupted when it starts again.
-- **Tool calls.** A turn runs at most 8 tool calls per model answer and 16 in
-  all. A model answer asking for more runs none of its calls: each is answered
-  with a tool error naming the bound, and the model asks for fewer or answers
-  with what it has. Once 16 ran, the next model request takes no call. The
-  client is shown none of the refused calls; the audit records the answer as
+- **Tool calls.** A turn runs at most 8 tool calls per model answer and
+  `OPENSVC_AI_AGENT_MAX_TOOL_CALLS`, 16 by default, in all. A model
+  answer asking for more runs none of its calls: each is answered with a tool
+  error naming the bound, and the model asks for fewer or answers with what it
+  has. Once they all ran, the next model request takes no call. The client is
+  shown none of the refused calls; the audit records the answer as
   `tool_calls_refused`, with the `bound` it passed, `answer` or `question`,
   `calls_asked` and `calls_ran`.
 - **Reasoning.** The reasoning of the model, the thinking of the Messages
@@ -167,8 +168,8 @@ Only one turn runs at a time in a conversation.
 - **Last iteration.** The last model request of a turn, the
   `OPENSVC_AI_AGENT_MAX_ITERATIONS`th, declares the tools but takes no call of
   them (`tool_choice` none): the model answers with what the turn read,
-  rather than the turn failing. So does the request after the 16th call of
-  a question. The last tool result of that request ends with a note saying
+  rather than the turn failing. So does the request after the last call a
+  question may run. The last tool result of that request ends with a note saying
   that no tool can run anymore, for a model whose prompt lists the tools
   whatever `tool_choice` says, such as an open-weight model, and would
   write a call as its answer; the history the turn keeps holds no note. On
@@ -1165,8 +1166,9 @@ its turns; a turn still running or failed is refused with 400
 feedback of their turn, for the client to show it again.
 
 The first feedback of a turn copies it for review: the question, the answer,
-and the tool calls with their arguments, error flag and the start of their
-results, each truncated. It also records what executed the turn, as the
+and the first 16 tool calls with their arguments, error flag and the start of
+their results, each truncated; `tool_calls_omitted` counts the calls past
+them. It also records what executed the turn, as the
 turn recorded it while it ran: the agent version, the model, a hash of the
 system prompt actually sent, whether the tool catalog was searched and the
 tools shown to the model, the skills it loaded, each with the URI of its

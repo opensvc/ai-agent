@@ -181,7 +181,7 @@ func TestSearchDocsAuditsTheCallsOfTheAgent(t *testing.T) {
 		},
 	}}
 	agent, err := New(llm.SingleModel(model, "test-model"), func(context.Context) (MCPSession, error) { return session, nil },
-		Config{SystemPrompt: testSystemPrompt, MaxIterations: 3, Timeout: time.Minute, Docs: books})
+		Config{SystemPrompt: testSystemPrompt, MaxIterations: 3, MaxToolCalls: testMaxToolCalls, Timeout: time.Minute, Docs: books})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +229,7 @@ func TestSearchDocsEndsTheTurnOnAFailedTransport(t *testing.T) {
 		},
 	}}
 	agent, err := New(llm.SingleModel(model, "test-model"), func(context.Context) (MCPSession, error) { return session, nil },
-		Config{SystemPrompt: testSystemPrompt, MaxIterations: 3, Timeout: time.Minute, Docs: books})
+		Config{SystemPrompt: testSystemPrompt, MaxIterations: 3, MaxToolCalls: testMaxToolCalls, Timeout: time.Minute, Docs: books})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +281,7 @@ func TestSearchDocsReadsNoVersionOfAToolNotListed(t *testing.T) {
 		},
 	}}
 	agent, err := New(llm.SingleModel(model, "test-model"), func(context.Context) (MCPSession, error) { return session, nil },
-		Config{SystemPrompt: testSystemPrompt, MaxIterations: 3, Timeout: time.Minute, Docs: books})
+		Config{SystemPrompt: testSystemPrompt, MaxIterations: 3, MaxToolCalls: testMaxToolCalls, Timeout: time.Minute, Docs: books})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -403,7 +403,7 @@ func TestSearchDocsSaysWhereToReadWhatTheBookLeavesOut(t *testing.T) {
 					llm.Event{Type: llm.EventCompleted, FinishReason: llm.FinishReasonCompleted},
 				)
 			})
-			config := Config{SystemPrompt: testSystemPrompt, MaxIterations: 4, Timeout: time.Minute, Docs: books, SearchThreshold: test.threshold}
+			config := Config{SystemPrompt: testSystemPrompt, MaxIterations: 4, MaxToolCalls: testMaxToolCalls, Timeout: time.Minute, Docs: books, SearchThreshold: test.threshold}
 			if test.code {
 				config.Code = Codes{Shelf: &codeShelfOf{}}
 			}

@@ -150,7 +150,7 @@ func (s SuspendedTurn) PendingCall() (llm.ToolCall, error) {
 	return s.Calls[len(s.Results)], nil
 }
 
-func (s SuspendedTurn) validate(maxIterations int) error {
+func (s SuspendedTurn) validate(maxIterations, maxToolCalls int) error {
 	if len(s.Messages) == 0 || s.Messages[0].Role != llm.RoleUser {
 		return fmt.Errorf("suspended turn does not start with a user message")
 	}
@@ -184,7 +184,7 @@ func (s SuspendedTurn) validate(maxIterations int) error {
 	if len(s.EditedArguments) > 0 && len(s.InputSchema) == 0 {
 		return fmt.Errorf("suspended turn holds edited arguments for a call that takes no edits")
 	}
-	if s.TotalToolCalls < len(s.Calls) || s.TotalToolCalls > maxToolCallsPerAsk {
+	if s.TotalToolCalls < len(s.Calls) || s.TotalToolCalls > maxToolCalls {
 		return fmt.Errorf("suspended turn tool call count %d is out of range", s.TotalToolCalls)
 	}
 	for index, result := range s.Results {

@@ -176,7 +176,7 @@ func TestSearchCodeRunsInATurn(t *testing.T) {
 		},
 	}}
 	agent, err := New(llm.SingleModel(model, "test-model"), func(context.Context) (MCPSession, error) { return session, nil },
-		Config{SystemPrompt: testSystemPrompt, MaxIterations: 3, Timeout: time.Minute, Code: Codes{Shelf: shelf}})
+		Config{SystemPrompt: testSystemPrompt, MaxIterations: 3, MaxToolCalls: testMaxToolCalls, Timeout: time.Minute, Code: Codes{Shelf: shelf}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +202,7 @@ func TestAnMCPToolNamedSearchCodeFailsTheTurn(t *testing.T) {
 	session := &fakeSession{tools: []*mcp.Tool{{Name: SearchCodeToolName, InputSchema: objectSchema()}}}
 	model := &scriptedLLM{t: t}
 	agent, err := New(llm.SingleModel(model, "test-model"), func(context.Context) (MCPSession, error) { return session, nil },
-		Config{SystemPrompt: testSystemPrompt, MaxIterations: 3, Timeout: time.Minute, Code: Codes{Shelf: &codeShelfOf{}}})
+		Config{SystemPrompt: testSystemPrompt, MaxIterations: 3, MaxToolCalls: testMaxToolCalls, Timeout: time.Minute, Code: Codes{Shelf: &codeShelfOf{}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +217,7 @@ func TestAnMCPToolNamedSearchCodeFailsTheTurn(t *testing.T) {
 // the code, never otherwise.
 func TestADocsSearchPointsToTheCodeOnlyWhenItCanBeSearched(t *testing.T) {
 	for _, withCode := range []bool{true, false} {
-		config := Config{SystemPrompt: testSystemPrompt, MaxIterations: 3, Timeout: time.Minute, Docs: &fixedDocs{library: quorumBook(t)}}
+		config := Config{SystemPrompt: testSystemPrompt, MaxIterations: 3, MaxToolCalls: testMaxToolCalls, Timeout: time.Minute, Docs: &fixedDocs{library: quorumBook(t)}}
 		if withCode {
 			config.Code = Codes{Shelf: &codeShelfOf{}}
 		}
@@ -276,7 +276,7 @@ func TestCodeSearchesOfAQuestionAreBounded(t *testing.T) {
 		},
 	}}
 	agent, err := New(llm.SingleModel(model, "test-model"), func(context.Context) (MCPSession, error) { return session, nil },
-		Config{SystemPrompt: testSystemPrompt, MaxIterations: 4, Timeout: time.Minute, Code: Codes{Shelf: shelf}})
+		Config{SystemPrompt: testSystemPrompt, MaxIterations: 4, MaxToolCalls: testMaxToolCalls, Timeout: time.Minute, Code: Codes{Shelf: shelf}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -352,7 +352,7 @@ func TestCodeVersionReadIsAudited(t *testing.T) {
 		},
 	}}
 	agent, err := New(llm.SingleModel(model, "test-model"), func(context.Context) (MCPSession, error) { return session, nil },
-		Config{SystemPrompt: testSystemPrompt, MaxIterations: 3, Timeout: time.Minute, Code: codes})
+		Config{SystemPrompt: testSystemPrompt, MaxIterations: 3, MaxToolCalls: testMaxToolCalls, Timeout: time.Minute, Code: codes})
 	if err != nil {
 		t.Fatal(err)
 	}

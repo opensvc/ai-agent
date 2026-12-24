@@ -38,7 +38,10 @@ type Config struct {
 	// SystemPrompt instructs the model for the backend the agent serves.
 	SystemPrompt  string
 	MaxIterations int
-	Timeout       time.Duration
+	// MaxToolCalls is the tools a question may run in all, over its model
+	// answers.
+	MaxToolCalls int
+	Timeout      time.Duration
 	// SearchThreshold is the largest MCP catalog shown whole to the model;
 	// beyond, it sees the core tools and searches the others with
 	// search_tools. 0 means DefaultSearchThreshold, a negative value never
@@ -126,6 +129,9 @@ func New(models *llm.Models, connectMCP MCPConnectFunc, config Config) (*Agent, 
 	if config.MaxIterations <= 0 {
 		return nil, fmt.Errorf("agent max iterations must be positive")
 	}
+	if config.MaxToolCalls <= 0 {
+		return nil, fmt.Errorf("agent max tool calls must be positive")
+	}
 	if config.Timeout <= 0 {
 		return nil, fmt.Errorf("agent timeout must be positive")
 	}
@@ -181,7 +187,7 @@ func (a *Agent) ResumeTurn(ctx context.Context, history []llm.Message, suspended
 	if suspended.WaitsOnClient() != (decision == "") || (decision != "" && !decision.Valid()) {
 		return result, fmt.Errorf("agent confirmation decision %q is invalid for the suspended turn", decision)
 	}
-	if err := suspended.validate(a.config.MaxIterations); err != nil {
+	if err := suspended.validate(a.config.MaxIterations, a.config.MaxToolCalls); err != nil {
 		return result, err
 	}
 	state := suspended
@@ -686,7 +692,7 @@ func (a *Agent) run(ctx context.Context, history []llm.Message, state *Suspended
 			}
 		}
 		// The question that ran every tool it may asks for the answer too.
-		lastCall := iteration == a.config.MaxIterations || state.TotalToolCalls >= maxToolCallsPerAsk
+		lastCall := iteration == a.config.MaxIterations || state.TotalToolCalls >= a.config.MaxToolCalls
 		requestMessages := withSendableCallIDs(messages)
 		if lastCall {
 			requestMessages = withLastCallNote(requestMessages)
@@ -789,7 +795,7 @@ func (a *Agent) run(ctx context.Context, history []llm.Message, state *Suspended
 		}
 		// An answer past a bound runs none of its calls: each is answered
 		// with the bound, for the model to ask less or to answer.
-		if bound, refusal := callLimitRefusal(len(calls)+extraCalls, state.TotalToolCalls); refusal != nil {
+		if bound, refusal := callLimitRefusal(len(calls)+extraCalls, state.TotalToolCalls, a.config.MaxToolCalls); refusal != nil {
 			refused := &RefusedCalls{Bound: bound, Asked: len(calls) + extraCalls, Ran: state.TotalToolCalls}
 			if err := emitAgentEvent(emit, Event{Type: EventToolCallsRefused, Refused: refused, Iteration: iteration}); err != nil {
 				return result, err
@@ -819,15 +825,15 @@ func emitAgentEvent(emit EmitFunc, event Event) error {
 // callLimitRefusal is the bound a model answer asking for `asked` tools
 // passes, the question having run `ran`, and the answer to each of its calls:
 // "answer", more than maxToolCallsPerTurn at once, or "question", more than
-// maxToolCallsPerAsk in all. Nil within the bounds.
-func callLimitRefusal(asked, ran int) (string, json.RawMessage) {
+// `most` in all. Nil within the bounds.
+func callLimitRefusal(asked, ran, most int) (string, json.RawMessage) {
 	switch {
 	case asked > maxToolCallsPerTurn:
 		return "answer", textToolResult(fmt.Sprintf("Not run: this answer asked for %d tools at once, and the agent runs at most %d per answer, so none of them ran. "+
 			"Ask for %d at most, or use a tool that reads many objects in one call.", asked, maxToolCallsPerTurn, maxToolCallsPerTurn))
-	case ran+asked > maxToolCallsPerAsk:
+	case ran+asked > most:
 		return "question", textToolResult(fmt.Sprintf("Not run: this question already ran %d tools, and the agent runs at most %d per question, so %d more at most can run and none of these %d ran. "+
-			"Ask for fewer, or answer with what you have.", ran, maxToolCallsPerAsk, maxToolCallsPerAsk-ran, asked))
+			"Ask for fewer, or answer with what you have.", ran, most, most-ran, asked))
 	}
 	return "", nil
 }

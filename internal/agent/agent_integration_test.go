@@ -41,7 +41,7 @@ func TestLiveAgentUsesClusterHealthTool(t *testing.T) {
 	}
 	orchestrator, err := agent.New(llm.SingleModel(model, "test-model"), func(ctx context.Context) (agent.MCPSession, error) {
 		return mcpClient.Connect(ctx)
-	}, agent.Config{SystemPrompt: om3.SystemPrompt, MaxIterations: agentConfig.MaxIterations, Timeout: agentConfig.Timeout})
+	}, agent.Config{SystemPrompt: om3.SystemPrompt, MaxIterations: agentConfig.MaxIterations, MaxToolCalls: agentConfig.MaxToolCalls, Timeout: agentConfig.Timeout})
 	if err != nil {
 		t.Fatalf("create live agent: %v", err)
 	}

@@ -54,7 +54,7 @@ func TestToolsListWhatTheModelMayBeOffered(t *testing.T) {
 func TestToolsFailWithTheMCP(t *testing.T) {
 	agent, err := New(llm.SingleModel(&scriptedLLM{t: t}, "test-model"), func(context.Context) (MCPSession, error) {
 		return nil, errors.New("connection refused")
-	}, Config{SystemPrompt: testSystemPrompt, MaxIterations: 4, Timeout: 60e9})
+	}, Config{SystemPrompt: testSystemPrompt, MaxIterations: 4, MaxToolCalls: testMaxToolCalls, Timeout: 60e9})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -107,7 +107,8 @@ type TimingUsage struct {
 }
 
 const (
-	// maxTimingCalls bounds the calls a turn times: 16 a run, at most 32 runs.
+	// maxTimingCalls bounds the calls a turn times, well over the ones it may
+	// run: OPENSVC_AI_AGENT_MAX_TOOL_CALLS is 32 at most.
 	maxTimingCalls = 512
 	// maxTimingRanWithBytes bounds the edited arguments a call ran with.
 	maxTimingRanWithBytes = 256 << 10

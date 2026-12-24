@@ -79,7 +79,7 @@ func TestConfirmationFlowSuspendsStoresAndResumesATurn(t *testing.T) {
 			store, _ := openTestStore(t, Config{})
 			session := &flowSession{}
 			model := &flowModel{}
-			orchestrator, err := agent.New(llm.SingleModel(model, "gpt-test"), func(context.Context) (agent.MCPSession, error) { return session, nil }, agent.Config{SystemPrompt: "You are a test assistant.", MaxIterations: 4, Timeout: time.Minute})
+			orchestrator, err := agent.New(llm.SingleModel(model, "gpt-test"), func(context.Context) (agent.MCPSession, error) { return session, nil }, agent.Config{SystemPrompt: "You are a test assistant.", MaxIterations: 4, MaxToolCalls: 16, Timeout: time.Minute})
 			if err != nil {
 				t.Fatal(err)
 			}

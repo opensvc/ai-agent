@@ -34,7 +34,7 @@ func searchCatalog() []*mcp.Tool {
 
 func searchAgent(t *testing.T, model llm.Client, session *fakeSession, config Config) *Agent {
 	t.Helper()
-	config.SystemPrompt, config.MaxIterations, config.Timeout = testSystemPrompt, 6, time.Minute
+	config.SystemPrompt, config.MaxIterations, config.MaxToolCalls, config.Timeout = testSystemPrompt, 6, testMaxToolCalls, time.Minute
 	if config.SearchThreshold == 0 {
 		config.SearchThreshold = 3
 	}
